@@ -140,3 +140,4 @@ tbody tr:last-child td { border:0; }
 .daynote + div { margin-top:22px; }
 .syncbox { display:grid; gap:8px; margin-top:8px; }
 .syncbox:empty { display:none; }
+.statuses button:last-child { grid-column:1 / -1; }

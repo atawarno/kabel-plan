@@ -1,10 +1,10 @@
 import * as db from './db.js';
-import { STATUS, DEFAULT_NETS, PALETTE, summary, iso, today, ru } from './marks.js';
+import { STATUS, isDone, DEFAULT_NETS, PALETTE, summary, iso, today, ru } from './marks.js';
 import { openPdf, Viewer } from './viewer.js';
 import { buildReport } from './report.js';
 import * as sync from './sync.js';
 
-const VERSION = 22;   // менять вместе с номером в sw.js
+const VERSION = 23;   // менять вместе с номером в sw.js
 
 const root = document.getElementById('app'), uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 function h(tag, props = {}, ...kids) {
@@ -172,7 +172,7 @@ function topBar(folder, plan, tab, action) {
 
 async function planStats(plans) {
   const pts = (await Promise.all(plans.map(p => db.ofProject('points', p.id)))).flat().filter(x => !x.deleted);
-  return { total: pts.length, done: pts.filter(x => x.status === 'done').length, bad: pts.filter(x => x.status === 'problem').length };
+  return { total: pts.length, done: pts.filter(isDone).length, bad: pts.filter(x => x.status === 'problem').length };
 }
 const card = (name, href, s, extra, menu) => h('li', { className: 'card' },
   h('a', { href }, h('strong', {}, name),
@@ -301,7 +301,7 @@ async function planScreen(p, pdf, points, nets) {
   function drawTray() {
     const pts = live(), count = s => pts.filter(x => x.status === s).length;
     if (!placing) {
-      tray.replaceChildren(h('p', {}, pts.length ? `Готово ${count('done')} из ${pts.length}, в работе ${count('work')}, проблем ${count('problem')}` : 'Точек пока нет'),
+      tray.replaceChildren(h('p', {}, pts.length ? `Готово ${pts.filter(isDone).length} из ${pts.length}, с коннектором ${count('conn')}, в работе ${count('work')}, проблем ${count('problem')}` : 'Точек пока нет'),
         btn('Поставить точки', () => { placing = true; closeSheet(); drawTray(); }, 'primary'));
       return;
     }
@@ -324,13 +324,13 @@ async function planScreen(p, pdf, points, nets) {
     const q = sel, set = (k, v) => { q[k] = v; return store(q); };
     const apply = v => { Object.assign(q, v); store(q); refresh(); if (sel === q) drawSheet(); };
     const change = s => {
-      const was = { status: q.status, statusAt: q.statusAt, doneAt: q.doneAt };
-      apply({ status: s, statusAt: today(), doneAt: s === 'done' ? today() : '' });
+      const was = { status: q.status, statusAt: q.statusAt, doneAt: q.doneAt, connAt: q.connAt || '' };
+      apply({ status: s, statusAt: today(), doneAt: isDone({ status: s }) ? q.doneAt || today() : '', connAt: s === 'conn' ? today() : '' });
       toast(`${q.label}: ${STATUS[s].name.toLowerCase()}`, 'Отменить', () => apply(was));
     };
     // Готовую точку нельзя изменить случайным нажатием
-    const setStatus = s => q.status === 'done'
-      ? ask('Точка уже готова', `${q.label} отмечена готовой ${ru(q.doneAt)}. Поменять статус на «${STATUS[s].name}»? Дата готовности сотрётся.`, 'Поменять', () => change(s))
+    const setStatus = s => isDone(q) && s !== 'conn'
+      ? ask(q.status === 'conn' ? 'На точке уже стоит коннектор' : 'Точка уже готова', `${q.label} отмечена ${q.status === 'conn' ? `с коннектором ${ru(q.connAt)}` : `готовой ${ru(q.doneAt)}`}. Поменять статус на «${STATUS[s].name}»? ${s === 'done' ? 'Дата коннектора' : q.status === 'conn' ? 'Даты готовности и коннектора' : 'Дата готовности'} ${s !== 'done' && q.status === 'conn' ? 'сотрутся' : 'сотрётся'}.`, 'Поменять', () => change(s))
       : change(s);
     const remove = () => { q.deleted = true; store(q); closeSheet(); refresh(); toast(`${q.label} удалена`, 'Вернуть', () => { q.deleted = false; store(q); refresh(); }); };
     const photos = (await Promise.all(q.photos.map(id => db.get('photos', id)))).filter(Boolean);
@@ -340,11 +340,12 @@ async function planScreen(p, pdf, points, nets) {
     sheet.replaceChildren(...[
       h('div', { className: 'sheethead' }, h('input', { className: 'title', value: q.label, 'aria-label': 'Название точки', maxLength: 40, oninput: e => { set('label', e.target.value); viewer.redraw(); } }), h('button', { type: 'button', className: 'icon', 'aria-label': 'Закрыть', onclick: closeSheet }, '×')),
       h('div', { className: 'statuses', role: 'group', 'aria-label': 'Статус' }, Object.entries(STATUS).map(([k, s]) => h('button', { type: 'button', 'aria-pressed': String(q.status === k), style: `--c:${s.color}`, onclick: () => { if (q.status !== k) setStatus(k); } }, s.name))),
-      q.status === 'done' ? h('div', { className: 'form' }, h('label', { htmlFor: 'da' }, 'Дата готовности'), h('input', { id: 'da', type: 'date', value: q.doneAt, max: today(), onchange: e => { if (e.target.value) set('doneAt', e.target.value); else e.target.value = q.doneAt; } })) : null,
+      isDone(q) ? h('div', { className: 'form' }, h('label', { htmlFor: 'da' }, 'Дата готовности'), h('input', { id: 'da', type: 'date', value: q.doneAt, max: today(), onchange: e => { if (e.target.value) set('doneAt', e.target.value); else e.target.value = q.doneAt; } })) : null,
+      q.status === 'conn' ? h('div', { className: 'form' }, h('label', { htmlFor: 'ca' }, 'Дата установки коннектора'), h('input', { id: 'ca', type: 'date', value: q.connAt, max: today(), onchange: e => { if (e.target.value) set('connAt', e.target.value); else e.target.value = q.connAt; } })) : null,
       showNotes ? h('div', { className: 'form' }, h('label', { htmlFor: 'cm' }, 'Комментарий'), h('textarea', { id: 'cm', rows: 3, value: q.comment, placeholder: 'Что случилось?', oninput: e => set('comment', e.target.value) }),
         h('div', { className: 'photos' }, photos.map(f => h('button', { type: 'button', 'aria-label': 'Открыть фото', onclick: () => dialog('Фото', h('img', { src: f.data, alt: '' }), close => [btn('Удалить фото', async () => { close(); await set('photos', q.photos.filter(i => i !== f.id)); if (sel === q) drawSheet(); }, 'danger-link'), btn('Закрыть', close)]) }, h('img', { src: f.data, alt: '' }))), btn('Добавить фото', () => pick.click()), pick)) : null,
       h('div', { className: 'form' }, h('label', { htmlFor: 'nt' }, 'Сеть'), h('select', { id: 'nt', onchange: e => { const was = netOf(q.netId), auto = q.label.startsWith(was.code + '-'), n = netOf(e.target.value); if (auto) q.label = nextLabel(n); set('netId', n.id); refresh(); drawSheet(); } }, nets.map(n => h('option', { value: n.id, selected: n.id === q.netId }, n.name))),
-        btn('Удалить точку', () => q.status === 'done' ? ask('Удалить готовую точку?', `${q.label} отмечена готовой ${ru(q.doneAt)}. Она пропадёт с плана и из отчётов.`, 'Удалить', remove) : remove(), 'danger-link'))].filter(Boolean));
+        btn('Удалить точку', () => isDone(q) ? ask('Удалить готовую точку?', `${q.label} отмечена готовой ${ru(q.doneAt)}. Она пропадёт с плана и из отчётов.`, 'Удалить', remove) : remove(), 'danger-link'))].filter(Boolean));
   }
   async function addPhotos(q, files) {
     for (const f of files) try {
@@ -469,8 +470,8 @@ async function reportScreen(folder, planId, nets, current) {
       h('label', { htmlFor: 'rp' }, 'По чему отчёт'), h('select', { id: 'rp', disabled: busy, onchange: e => route(e.target.value ? reportUrl('', { id: e.target.value }) : reportUrl(folder)) },
         folder ? h('option', { value: '', selected: !plan }, `Весь проект (${plural(inside.length, 'план', 'плана', 'планов')})`) : null, inside.map(p => h('option', { value: p.id, selected: p === plan }, 'План: ' + p.name)))));
   }
-  const table = (first, rows) => h('table', {}, h('thead', {}, h('tr', {}, [first, 'За период', 'Готово', 'На плане'].map(t => h('th', { scope: 'col' }, t)))),
-    h('tbody', {}, rows.map(([name, r]) => h('tr', {}, h('td', {}, name), h('td', {}, h('b', {}, String(r.period))), h('td', {}, String(r.done)), h('td', {}, String(r.total))))));
+  const table = (first, rows) => h('table', {}, h('thead', {}, h('tr', {}, [first, 'За период', 'Готово', 'С конн.', 'На плане'].map(t => h('th', { scope: 'col' }, t)))),
+    h('tbody', {}, rows.map(([name, r]) => h('tr', {}, h('td', {}, name), h('td', {}, h('b', {}, String(r.period))), h('td', {}, String(r.done)), h('td', {}, String(r.conn)), h('td', {}, String(r.total))))));
   function draw() {
     const { from, to } = range, s = summary(points, nets, from, to);
     drawHead();
@@ -478,7 +479,7 @@ async function reportScreen(folder, planId, nets, current) {
       h('div', { className: 'seg' }, presets.map(([name, f]) => h('button', { type: 'button', disabled: busy, 'aria-pressed': String(from === f && to === today()), onclick: () => change(f, today()) }, name))),
       h('div', { className: 'dates' }, h('label', {}, 'С', h('input', { type: 'date', value: from, disabled: busy, onchange: e => e.target.value ? change(e.target.value, to) : draw() })), h('label', {}, 'По', h('input', { type: 'date', value: to, disabled: busy, onchange: e => e.target.value ? change(from, e.target.value) : draw() }))),
       h('p', { className: 'hero' }, h('b', {}, String(s.period)), ` ${plural(s.period, 'точка сделана', 'точки сделаны', 'точек сделано').replace(/^\d+ /, '')} за период`),
-      h('p', { className: 'muted' }, points.length ? `Готово всего: ${s.done} из ${s.total}.` : 'Точек ещё нет.'),
+      h('p', { className: 'muted' }, points.length ? `Готово всего: ${s.done} из ${s.total}. Коннекторов за период: ${s.connPeriod}, всего: ${s.conn}.` : 'Точек ещё нет.'),
       parts.length > 1 ? table('План', parts.map(x => [x.plan.name, summary(x.points, nets, from, to)])) : '',
       h('p', { className: 'muted' }, `Сейчас в работе: ${s.work}. Проблем: ${s.problem}.${from !== to && s.problem ? ' Проблемы с картой и фото входят только в отчёт за один день.' : ''}`),
       folder ? h('h2', { className: 'sub' }, `Рабочих дней за период: ${daysIn().length}, людей: ${dayTotals(daysIn()).length}`) : '',
