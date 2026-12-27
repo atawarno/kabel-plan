@@ -1,6 +1,6 @@
 // Приложение целиком лежит на устройстве и открывается без интернета.
 // После любого изменения файлов увеличьте номер версии.
-const VERSION = 'kabel-plan-21';
+const VERSION = 'kabel-plan-22';
 const FILES = [
   './',
   './app.js',
@@ -11,6 +11,7 @@ const FILES = [
   './marks.js',
   './report.js',
   './style.css',
+  './sync.js',
   './vendor/pdfjs/iccs/CGATS001Compat-v2-micro.icc',
   './vendor/pdfjs/pdf.min.js',
   './vendor/pdfjs/pdf.worker.min.js',
