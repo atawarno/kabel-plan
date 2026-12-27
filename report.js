@@ -34,8 +34,8 @@ function wrap(ctx, s, size, max) {
 const loadImage = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
 const period = (from, to) => from === to ? ru(from) : `${ru(from)} – ${ru(to)}`;
 
-export async function buildReport({ title, parts, nets, photos, days, totals, from, to, onStep, open }) {
-  const points = parts.flatMap(x => x.points), many = parts.length > 1;
+export async function buildReport({ title, heading, parts, nets, photos, days, totals, from, to, onStep, open }) {
+  const points = parts.flatMap(x => x.points), many = parts.length > 1, oneDay = from === to;   // за день: люди, примечание и проблемы; за период: сводка на одном листе без проблем
   const out = [], sum = summary(points, nets, from, to), netOf = id => nets.find(n => n.id === id);
   const add = async s => { const b = await new Promise(r => s.canvas.toBlob(r, 'image/jpeg', .88)); out.push({ data: new Uint8Array(await b.arrayBuffer()), pw: s.canvas.width, ph: s.canvas.height, land: s.w > s.h }); s.canvas.width = 0; };
 
@@ -44,55 +44,53 @@ export async function buildReport({ title, parts, nets, photos, days, totals, fr
   let s = sheet(false), { ctx } = s, y = 130;
   const R = s.w - M;
   text(ctx, 'Отчёт о работе', M, y, 54, { weight: 700 });
-  text(ctx, title, M, y + 56, 32, { max: R - M });
+  text(ctx, heading, M, y + 56, 32, { max: R - M });
   text(ctx, `Период: ${period(from, to)}`, M, y + 102, 28, { color: MUTED });
-  y = 300;
-  const cards = [['Сделано за период', sum.period, STATUS.done.color], ['Готово всего', `${sum.done} из ${sum.total}`, INK], ['В работе', sum.work, STATUS.work.color], ['Проблемы', sum.problem, STATUS.problem.color]];
-  const cw = (R - M - 60) / 4;
+  if (totals.length) text(ctx, `Работало людей: ${totals.length}`, M, y + 146, 28, { weight: 700 });
+  y = totals.length ? 330 : 300;
+  const cards = [['Сделано за период', sum.period, STATUS.done.color], ['Готово всего', `${sum.done} из ${sum.total}`, INK], ['В работе', sum.work, STATUS.work.color], ...(oneDay ? [['Проблемы', sum.problem, STATUS.problem.color]] : [])];
+  const cw = (R - M - 20 * (cards.length - 1)) / cards.length;
   cards.forEach(([name, val, color], i) => {
     const x = M + i * (cw + 20);
     ctx.fillStyle = '#f2f4f7'; ctx.beginPath(); ctx.roundRect(x, y, cw, 140, 12); ctx.fill();
     text(ctx, val, x + 22, y + 72, 46, { weight: 700, color, max: cw - 40 }); text(ctx, name, x + 22, y + 114, 22, { color: MUTED, max: cw - 40 });
   });
   y += 215;
+  // Сводка за период должна поместиться на один лист: чем больше строк, тем они ниже
+  const half = Math.ceil(totals.length / 2), rows = (many ? parts.length : 0) + half;
+  const rh = oneDay ? 66 : Math.max(30, Math.min(66, (s.h - 60 - y - (many ? 104 : 0) - (half ? 64 : 0)) / Math.max(1, rows))), fs = Math.min(28, rh * .66), dy = rh / 3;
   const cols = [R - 440, R - 200, R];
   const head = first => { text(ctx, first, M, y, 24, { color: MUTED }); ['За период', 'Готово всего', 'На плане'].forEach((t, i) => text(ctx, t, cols[i], y, 24, { color: MUTED, align: 'right' })); rule(y + 18); y += 64; };
   const rule = yy => { ctx.fillStyle = LINE; ctx.fillRect(M, yy, R - M, 2); };
-  const next = async (first, need = 160) => { if (y > s.h - need) { await add(s); s = sheet(false); ctx = s.ctx; y = 120; if (first) head(first); } };
-  head('Сеть');
-  for (const r of sum.rows) {
-    await next('Сеть');
-    drawMark(ctx, M + 20, y - 9, 17, r.net, 'plan');
-    text(ctx, r.net.name, M + 60, y, 28, { max: 560 });
-    [r.period, r.done, r.total].forEach((v, i) => text(ctx, v, cols[i], y, 28, { align: 'right', weight: i ? 400 : 700 }));
-    rule(y + 22); y += 66;
-  }
-  text(ctx, 'Итого', M, y, 28, { weight: 700 });
-  [sum.period, sum.done, sum.total].forEach((v, i) => text(ctx, v, cols[i], y, 28, { align: 'right', weight: 700 }));
+  const next = async (first, need = oneDay ? 160 : 60) => { if (y > s.h - need) { await add(s); s = sheet(false); ctx = s.ctx; y = 120; if (first) head(first); } };
+  const row = (name, q) => { text(ctx, name, M, y, fs, { max: 620 }); [q.period, q.done, q.total].forEach((v, i) => text(ctx, v, cols[i], y, fs, { align: 'right', weight: i ? 400 : 700 })); rule(y + dy); y += rh; };
   if (many) {
-    y += 90; await next('', 260); head('План');
-    for (const x of parts) {
-      await next('План');
-      const q = summary(x.points, nets, from, to);
-      text(ctx, x.plan.name, M, y, 28, { max: 620 });
-      [q.period, q.done, q.total].forEach((v, i) => text(ctx, v, cols[i], y, 28, { align: 'right', weight: i ? 400 : 700 }));
-      rule(y + 22); y += 66;
+    await next('', oneDay ? 260 : 120); head('План');
+    for (const x of parts) { await next('План'); row(x.plan.name, summary(x.points, nets, from, to)); }
+    y += 40;
+  }
+  if (!oneDay && half) {   // кто работал и сколько дней, в две колонки
+    const gap = 60, w = (R - M - gap) / 2, top = () => { for (const x of half < totals.length ? [M, M + w + gap] : [M]) { text(ctx, 'Работник', x, y, 24, { color: MUTED }); text(ctx, 'Дней', x + w, y, 24, { color: MUTED, align: 'right' }); } rule(y + 18); y += 64; };
+    await next('', 120); top();
+    for (let i = 0; i < half; i++) {
+      if (y > s.h - 60) { await next('', s.h); top(); }
+      [totals[i], totals[i + half]].forEach((t, c) => { if (!t) return; const x = M + c * (w + gap); text(ctx, t[0], x, y, fs, { max: w - 80 }); text(ctx, t[1], x + w, y, fs, { weight: 700, align: 'right' }); });
+      rule(y + dy); y += rh;
     }
   }
-  if (days.length) {
-    const top = () => { text(ctx, 'Рабочие дни', M, y, 24, { color: MUTED }); text(ctx, 'Кто работал и что сделано', M + 330, y, 24, { color: MUTED }); rule(y + 18); y += 64; };
-    y += many ? 40 : 90; await next('', 260); top();
+  if (oneDay && days.length) {
+    const top = () => { text(ctx, 'Рабочий день проекта', M, y, 24, { color: MUTED }); text(ctx, 'Кто работал и что сделано', M + 330, y, 24, { color: MUTED }); rule(y + 18); y += 64; };
+    await next('', 260); top();
     for (const d of days) {
       const who = d.workers.length ? wrap(ctx, d.workers.join(', '), 28, R - M - 330) : [], lines = [...who, ...(d.note?.trim() ? wrap(ctx, d.note.trim(), 28, R - M - 330) : [])];
       if (y + lines.length * 38 > s.h - 100) { await next('', s.h); top(); }
       text(ctx, `${ru(d.date)}, ${d.weekday}`, M, y, 28); text(ctx, d.workers.length || '', M + 290, y, 28, { weight: 700, align: 'right' });
-      for (const [i, l] of lines.entries()) { if (y > s.h - 70) await next('', s.h); text(ctx, l, M + 330, y, 28, { color: i < who.length ? MUTED : INK }); y += 38; }
+      for (const [i, l] of lines.entries()) { if (y > s.h - 70) await next('', s.h); text(ctx, l, M + 330, y, 28, { color: i < who.length ? INK : MUTED }); y += 38; }
       rule(y - 16); y += 28;
     }
-    const lines = !totals.length ? [] : wrap(ctx, 'Дней у каждого: ' + totals.map(([n, c]) => `${n} ${c}`).join(', '), 28, R - M);
-    for (const l of lines) { await next('', 100); text(ctx, l, M, y, 28, { weight: 700 }); y += 38; }
   }
   await add(s);
+  if (!oneDay) return makePdf(out);
 
   // 2. План: только точки с проблемами, чтобы не загромождать чертёж
   const byPage = (a, b) => a.page - b.page || a.label.localeCompare(b.label, 'ru', { numeric: true });

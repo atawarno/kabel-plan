@@ -3,7 +3,7 @@ import { STATUS, DEFAULT_NETS, PALETTE, summary, iso, today, ru } from './marks.
 import { openPdf, Viewer } from './viewer.js';
 import { buildReport } from './report.js';
 
-const VERSION = 19;   // менять вместе с номером в sw.js
+const VERSION = 20;   // менять вместе с номером в sw.js
 
 const root = document.getElementById('app'), uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 function h(tag, props = {}, ...kids) {
@@ -415,7 +415,7 @@ async function reportScreen(folder, planId, nets, current) {
   if (plan) folder = plan.folder || '';
   const chosen = plan ? [plan] : folder ? plans.filter(p => p.folder === folder) : [];
   const parts = await Promise.all(chosen.map(async p => ({ plan: p, points: (await db.ofProject('points', p.id)).filter(x => !x.deleted && nets.some(n => n.id === x.netId)) })));
-  const allDays = folder && !plan ? await folderDays(folder) : [], daysIn = () => allDays.filter(d => d.date >= range.from && d.date <= range.to).reverse();
+  const allDays = folder ? await folderDays(folder) : [], daysIn = () => allDays.filter(d => d.date >= range.from && d.date <= range.to).reverse();
   if (!current()) return;
   const points = parts.flatMap(x => x.points), title = plan ? plan.name : folder, now = new Date(), ago = n => iso(new Date(now.getFullYear(), now.getMonth(), now.getDate() - n));
   const presets = [['Сегодня', today()], ['2 дня', ago(1)], ['7 дней', ago(6)], ['30 дней', ago(29)]];
@@ -443,14 +443,14 @@ async function reportScreen(folder, planId, nets, current) {
       h('div', { className: 'seg' }, presets.map(([name, f]) => h('button', { type: 'button', disabled: busy, 'aria-pressed': String(from === f && to === today()), onclick: () => change(f, today()) }, name))),
       h('div', { className: 'dates' }, h('label', {}, 'С', h('input', { type: 'date', value: from, disabled: busy, onchange: e => e.target.value ? change(e.target.value, to) : draw() })), h('label', {}, 'По', h('input', { type: 'date', value: to, disabled: busy, onchange: e => e.target.value ? change(from, e.target.value) : draw() }))),
       h('p', { className: 'hero' }, h('b', {}, String(s.period)), ` ${plural(s.period, 'точка сделана', 'точки сделаны', 'точек сделано').replace(/^\d+ /, '')} за период`),
-      s.rows.length ? table('Сеть', s.rows.map(r => [[h('i', { className: 'dot', style: `background:${r.net.color}` }), r.net.name], r])) : h('p', { className: 'muted' }, 'Точек ещё нет.'),
+      h('p', { className: 'muted' }, points.length ? `Готово всего: ${s.done} из ${s.total}.` : 'Точек ещё нет.'),
       parts.length > 1 ? table('План', parts.map(x => [x.plan.name, summary(x.points, nets, from, to)])) : '',
-      h('p', { className: 'muted' }, `Сейчас в работе: ${s.work}. Проблем: ${s.problem}.`),
-      folder ? h('h2', { className: 'sub' }, plan ? 'Рабочие дни и примечания' : `Рабочих дней за период: ${daysIn().length}`) : '',
-      folder && plan ? h('p', { className: 'muted' }, 'Они записываются на весь проект, поэтому входят в отчёт «Весь проект».') : '',
+      h('p', { className: 'muted' }, `Сейчас в работе: ${s.work}. Проблем: ${s.problem}.${from !== to && s.problem ? ' Проблемы с картой и фото входят только в отчёт за один день.' : ''}`),
+      folder ? h('h2', { className: 'sub' }, `Рабочих дней за период: ${daysIn().length}, людей: ${dayTotals(daysIn()).length}`) : '',
+      folder && plan ? h('p', { className: 'muted' }, 'Люди и примечания записываются на весь проект, а не на отдельный план.') : '',
       daysIn().length ? h('ul', { className: 'cards daylist' }, daysIn().map(d => h('li', { className: 'card' }, h('a', { href: dayUrl(d.date) }, h('strong', {}, `${ru(d.date)}, ${weekday(d.date)}`), h('span', {}, dayText(d)))))) : '',
-      folder && !plan ? h('a', { className: 'btn dayadd', href: dayUrl(to < today() ? to : today()) }, 'Отметить людей или добавить примечание') : '',
-      dayTotals(daysIn()).length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Работник'), h('th', { scope: 'col' }, 'Дней'))), h('tbody', {}, dayTotals(daysIn()).map(([n, c]) => h('tr', {}, h('td', {}, n), h('td', {}, String(c)))))) : '');
+      folder ? h('a', { className: 'btn dayadd', href: dayUrl(to < today() ? to : today()) }, 'Отметить людей или добавить примечание') : '',
+      from !== to && dayTotals(daysIn()).length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Работник'), h('th', { scope: 'col' }, 'Дней'))), h('tbody', {}, dayTotals(daysIn()).map(([n, c]) => h('tr', {}, h('td', {}, n), h('td', {}, String(c)))))) : '');
     drawActs();
   }
   function drawActs(step) {
@@ -465,7 +465,7 @@ async function reportScreen(folder, planId, nets, current) {
     busy = true; draw(); drawActs('подготовка');
     try {
       const photos = (await Promise.all(chosen.map(p => db.ofProject('photos', p.id)))).flat();
-      const blob = await buildReport({ title: plan && folder ? `${folder}, ${plan.name}` : title, parts, nets, photos, days: daysIn().map(d => ({ ...d, weekday: weekday(d.date) })), totals: dayTotals(daysIn()), from, to, onStep: s => drawActs(s),
+      const blob = await buildReport({ title: plan && folder ? `${folder}, ${plan.name}` : title, heading: [folder && `Проект: ${folder}`, plan && `План: ${plan.name}`].filter(Boolean).join('. '), parts, nets, photos, days: daysIn().map(d => ({ ...d, weekday: weekday(d.date) })), totals: dayTotals(daysIn()), from, to, onStep: s => drawActs(s),
         open: async p => openPdf((await db.get('files', p.id)).data) });
       result = new File([blob], `${fileName(title)} ${from === to ? ru(from) : `${ru(from)}-${ru(to)}`}.pdf`, { type: 'application/pdf' });
     } catch (e) { fail('Отчёт не собрался. Попробуйте ещё раз.', e); }
