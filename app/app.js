@@ -4,7 +4,7 @@ import { openPdf, Viewer } from './viewer.js';
 import { buildReport } from './report.js';
 import * as sync from './sync.js';
 
-const VERSION = 24;   // менять вместе с номером в sw.js
+const VERSION = 25;   // менять вместе с номером в sw.js
 
 const root = document.getElementById('app'), uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 function h(tag, props = {}, ...kids) {
@@ -277,7 +277,14 @@ async function planScreen(p, pdf, points, nets) {
       toast(`${q.label} на плане`, 'Отменить', () => { q.deleted = true; store(q); refresh(); });
     },
     onPick: q => q ? openSheet(q) : closeSheet(),
-    onMoved: q => store(q), selectedPoint: () => sel,
+    onMoved: (q, from) => {
+      const to = { x: q.x, y: q.y }, put = at => { Object.assign(q, at); store(q); refresh(); };
+      const move = () => { put(to); toast(`${q.label} сдвинута`, 'Отменить', () => put(from)); };
+      if (!isDone(q)) return move();
+      Object.assign(q, from); refresh();   // готовая точка стоит на месте, пока перенос не подтверждён
+      dialog('Сдвинуть готовую точку?', h('p', {}, `${q.label} отмечена ${q.status === 'conn' ? `с коннектором ${ru(q.connAt)}` : `готовой ${ru(q.doneAt)}`}. Если вы задели её случайно, оставьте на месте.`), close => [btn('Оставить на месте', close, 'primary'), btn('Сдвинуть', () => { close(); move(); })]);
+    },
+    selectedPoint: () => sel,
   });
   const old = leave; leave = () => { viewer.destroy(); old(); };
   const nextLabel = net => { const pre = net.code + '-'; return pre + (Math.max(0, ...live().filter(x => x.netId === net.id && x.label.startsWith(pre)).map(x => +x.label.slice(pre.length) || 0)) + 1); };
