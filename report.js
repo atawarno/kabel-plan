@@ -1,6 +1,6 @@
 // Отчёт рисуется на canvas и складывается в PDF картинками:
 // так русский и иврит выглядят одинаково на любом телефоне.
-import { STATUS, FONT, drawMark, drawLabels, summary, ru } from './marks.js';
+import { STATUS, PROBLEM, FONT, drawMark, drawLabels, summary, ru } from './marks.js';
 import { renderPage } from './viewer.js';
 
 const INK = '#16202a', MUTED = '#5a6673', LINE = '#d5dbe1', K = 2, SHORT = 1240, LONG = 1754, M = 80;
@@ -48,7 +48,7 @@ export async function buildReport({ title, heading, parts, nets, photos, days, t
   text(ctx, `Период: ${period(from, to)}`, M, y + 102, 28, { color: MUTED });
   if (totals.length) text(ctx, `Работало людей: ${totals.length}`, M, y + 146, 28, { weight: 700 });
   y = totals.length ? 330 : 300;
-  const cards = [['Сделано за период', sum.period, STATUS.done.color], ['Коннекторов за период', sum.connPeriod, STATUS.conn.color], ['Готово всего', `${sum.done} из ${sum.total}`, INK], ['С коннектором всего', `${sum.conn} из ${sum.total}`, INK], ['В работе', sum.work, STATUS.work.color], ...(oneDay ? [['Проблемы', sum.problem, STATUS.problem.color]] : [])];
+  const cards = [['Сделано за период', sum.period, STATUS.done.color], ['Коннекторов за период', sum.connPeriod, STATUS.conn.color], ['Готово всего', `${sum.done} из ${sum.total}`, INK], ['С коннектором всего', `${sum.conn} из ${sum.total}`, INK], ['В работе', sum.work, STATUS.work.color], ...(oneDay ? [['Проблемы', sum.problem, PROBLEM]] : [])];
   const cw = (R - M - 40) / 3;
   cards.forEach(([name, val, color], i) => {
     if (i === 3) y += 160;
@@ -108,7 +108,7 @@ export async function buildReport({ title, heading, parts, nets, photos, days, t
 
   // 2. План: только точки с проблемами, чтобы не загромождать чертёж
   const byPage = (a, b) => a.page - b.page || a.label.localeCompare(b.label, 'ru', { numeric: true });
-  const groups = parts.map(x => ({ plan: x.plan, bad: x.points.filter(p => p.status === 'problem').sort(byPage) })).filter(g => g.bad.length);
+  const groups = parts.map(x => ({ plan: x.plan, bad: x.points.filter(p => p.problem).sort(byPage) })).filter(g => g.bad.length);
   for (const { plan, bad } of groups) {
    const pdf = await open(plan);
    for (const n of new Set(bad.map(p => p.page))) {
@@ -122,7 +122,7 @@ export async function buildReport({ title, heading, parts, nets, photos, days, t
     ctx.strokeStyle = LINE; ctx.lineWidth = 2; ctx.strokeRect(x0, y0, w, h);
     const mine = bad.filter(p => p.page === n);
     drawLabels(ctx, mine.map(p => ({ x: x0 + p.x * w, y: y0 + p.y * h, text: p.label, color: netOf(p.netId).color })), 16);
-    for (const p of mine) drawMark(ctx, x0 + p.x * w, y0 + p.y * h, 16, netOf(p.netId), 'problem');
+    for (const p of mine) drawMark(ctx, x0 + p.x * w, y0 + p.y * h, 16, netOf(p.netId), p.status, { problem: true });
     // Обозначения
     let lx = 62, ly = s.h - 88;
     for (const net of nets.filter(q => mine.some(p => p.netId === q.id))) {
@@ -142,12 +142,12 @@ export async function buildReport({ title, heading, parts, nets, photos, days, t
     text(ctx, 'Проблемы', M, y, 44, { weight: 700 }); y += 70;
     const room = async need => { if (y + need > s.h - 70) { await add(s); s = sheet(false); ctx = s.ctx; y = 110; } };
     for (const { plan, bad } of groups) for (const p of bad) {
-      const net = netOf(p.netId), lines = wrap(ctx, p.comment || 'Без комментария', 26, R - M - 60);
+      const net = netOf(p.netId), lines = wrap(ctx, `${STATUS[p.status].name}. ${p.comment || 'Без комментария'}`, 26, R - M - 60);
       const pics = photos.filter(f => p.photos.includes(f.id));
       await room(90 + Math.min(lines.length, 6) * 36 + (pics.length ? 340 : 0));
-      drawMark(ctx, M + 22, y + 4, 19, net, 'problem');
+      drawMark(ctx, M + 22, y + 4, 19, net, p.status, { problem: true });
       text(ctx, `${p.label}, ${net.name}`, M + 60, y + 6, 30, { weight: 700, max: 500 });
-      text(ctx, [many && plan.name, plan.pages > 1 && `лист ${p.page}`, ru(p.statusAt)].filter(Boolean).join(', '), R, y + 6, 24, { color: MUTED, align: 'right', max: 500 });
+      text(ctx, [many && plan.name, plan.pages > 1 && `лист ${p.page}`, ru(p.problemAt || p.statusAt)].filter(Boolean).join(', '), R, y + 6, 24, { color: MUTED, align: 'right', max: 500 });
       y += 50;
       for (const l of lines) { await room(36); text(ctx, l, M + 60, y, 26, { color: p.comment ? INK : MUTED }); y += 36; }
       let x = M + 60, any = false;
