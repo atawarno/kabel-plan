@@ -80,16 +80,16 @@ export async function buildReport({ title, parts, nets, photos, days, totals, fr
     }
   }
   if (days.length) {
-    const top = () => { text(ctx, 'Рабочие дни', M, y, 24, { color: MUTED }); text(ctx, 'Кто работал', M + 330, y, 24, { color: MUTED }); rule(y + 18); y += 64; };
+    const top = () => { text(ctx, 'Рабочие дни', M, y, 24, { color: MUTED }); text(ctx, 'Кто работал и что сделано', M + 330, y, 24, { color: MUTED }); rule(y + 18); y += 64; };
     y += many ? 40 : 90; await next('', 260); top();
     for (const d of days) {
-      const lines = wrap(ctx, d.workers.join(', '), 28, R - M - 330);
+      const who = d.workers.length ? wrap(ctx, d.workers.join(', '), 28, R - M - 330) : [], lines = [...who, ...(d.note?.trim() ? wrap(ctx, d.note.trim(), 28, R - M - 330) : [])];
       if (y + lines.length * 38 > s.h - 100) { await next('', s.h); top(); }
-      text(ctx, `${ru(d.date)}, ${d.weekday}`, M, y, 28); text(ctx, d.workers.length, M + 290, y, 28, { weight: 700, align: 'right' });
-      for (const l of lines) { text(ctx, l, M + 330, y, 28); y += 38; }
+      text(ctx, `${ru(d.date)}, ${d.weekday}`, M, y, 28); text(ctx, d.workers.length || '', M + 290, y, 28, { weight: 700, align: 'right' });
+      for (const [i, l] of lines.entries()) { if (y > s.h - 70) await next('', s.h); text(ctx, l, M + 330, y, 28, { color: i < who.length ? MUTED : INK }); y += 38; }
       rule(y - 16); y += 28;
     }
-    const lines = wrap(ctx, 'Дней у каждого: ' + totals.map(([n, c]) => `${n} ${c}`).join(', '), 28, R - M);
+    const lines = !totals.length ? [] : wrap(ctx, 'Дней у каждого: ' + totals.map(([n, c]) => `${n} ${c}`).join(', '), 28, R - M);
     for (const l of lines) { await next('', 100); text(ctx, l, M, y, 28, { weight: 700 }); y += 38; }
   }
   await add(s);
