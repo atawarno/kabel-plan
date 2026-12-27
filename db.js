@@ -1,15 +1,17 @@
 // Всё хранится на самом устройстве, в IndexedDB.
 const open = new Promise((ok, no) => {
-  const r = indexedDB.open('kabel-plan', 1);
-  r.onupgradeneeded = () => {
+  const r = indexedDB.open('kabel-plan', 2);
+  r.onupgradeneeded = e => {   // только добавляем новое, старые данные не трогаем
     const d = r.result;
+    if (e.oldVersion < 2) { d.createObjectStore('days', { keyPath: 'id' }); d.createObjectStore('workers', { keyPath: 'id' }); }
+    if (e.oldVersion >= 1) return;
     d.createObjectStore('projects', { keyPath: 'id' });
     d.createObjectStore('files', { keyPath: 'id' });
     d.createObjectStore('nets', { keyPath: 'id' });
     d.createObjectStore('points', { keyPath: 'id' }).createIndex('p', 'projectId');
     d.createObjectStore('photos', { keyPath: 'id' }).createIndex('p', 'projectId');
   };
-  r.onsuccess = () => ok(r.result);
+  r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); ok(r.result); };
   r.onerror = () => no(r.error);
 });
 const wrap = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
