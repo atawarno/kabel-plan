@@ -21,7 +21,7 @@ export async function renderPage(page, side) {
 export const MARK_R = 13;
 
 export class Viewer {
-  // cb: { marks(): [{p, net}], selected(): id, placing(): bool, onPlace(x,y), onPick(p), onMoved(p) }
+  // cb: { marks(): [{p, net}], selected(): id, placing(): bool, onPlace(x,y), onPick(p), onMoved(p, from) }
   constructor(stage, cb) {
     this.stage = stage; this.cb = cb; this.view = { s: 1, x: 0, y: 0 };
     this.ptrs = new Map(); this.token = 0;
@@ -119,15 +119,20 @@ export class Viewer {
     this.stage.setPointerCapture(e.pointerId);
     const [x, y] = this.pos(e); this.ptrs.set(e.pointerId, { x, y });
     if (this.ptrs.size === 1) this.g = { x, y, moved: false, p: this.hit(x, y, e.pointerType !== 'mouse') };
-    else if (this.g) { this.dropDrag(); this.g.moved = true; this.g.p = null; }
+    else if (this.g) { this.dropDrag(false); this.g.moved = true; this.g.p = null; }
   }
-  dropDrag() { const g = this.g; if (g?.dragging) { g.dragging = false; this.cb.onMoved(g.p); } }
+  // Второй палец или прерванное касание — это не перенос: точка возвращается на место
+  dropDrag(ok) {
+    const g = this.g; if (!g?.dragging) return;
+    g.dragging = false;
+    if (ok) this.cb.onMoved(g.p, g.from); else { Object.assign(g.p, g.from); this.redraw(); }
+  }
   move(e) {
     const q = this.ptrs.get(e.pointerId); if (!q || !this.g) return;
     const [x, y] = this.pos(e), g = this.g;
     if (this.ptrs.size === 1) {
       if (!g.moved && Math.hypot(x - g.x, y - g.y) < 8) return;
-      if (!g.moved) { g.moved = true; g.dragging = !!g.p && this.cb.placing(); }
+      if (!g.moved) { g.moved = true; g.dragging = !!g.p && this.cb.placing(); if (g.dragging) g.from = { x: g.p.x, y: g.p.y }; }
       if (g.dragging) {
         g.p.x = Math.min(1, Math.max(0, g.p.x + (x - q.x) / (this.W * this.view.s)));
         g.p.y = Math.min(1, Math.max(0, g.p.y + (y - q.y) / (this.H * this.view.s)));
@@ -143,7 +148,7 @@ export class Viewer {
   }
   up(e, ok) {
     if (!this.ptrs.delete(e.pointerId) || this.ptrs.size) return;
-    const g = this.g; this.dropDrag(); this.g = null;
+    const g = this.g; this.dropDrag(ok); this.g = null;
     if (!ok || !g || g.moved) return;
     if (g.p) return this.cb.onPick(g.p);
     const x = (g.x - this.view.x) / (this.W * this.view.s), y = (g.y - this.view.y) / (this.H * this.view.s);
