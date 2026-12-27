@@ -3,7 +3,7 @@ import { STATUS, DEFAULT_NETS, PALETTE, summary, iso, today, ru } from './marks.
 import { openPdf, Viewer } from './viewer.js';
 import { buildReport } from './report.js';
 
-const VERSION = 20;   // менять вместе с номером в sw.js
+const VERSION = 21;   // менять вместе с номером в sw.js
 
 const root = document.getElementById('app'), uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 function h(tag, props = {}, ...kids) {

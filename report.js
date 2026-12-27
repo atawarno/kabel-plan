@@ -35,7 +35,7 @@ const loadImage = src => new Promise((ok, no) => { const i = new Image(); i.onlo
 const period = (from, to) => from === to ? ru(from) : `${ru(from)} – ${ru(to)}`;
 
 export async function buildReport({ title, heading, parts, nets, photos, days, totals, from, to, onStep, open }) {
-  const points = parts.flatMap(x => x.points), many = parts.length > 1, oneDay = from === to;   // за день: люди, примечание и проблемы; за период: сводка на одном листе без проблем
+  const points = parts.flatMap(x => x.points), many = parts.length > 1, oneDay = from === to;   // за день: люди, примечание и проблемы; за период: сводка без проблем и примечания по датам
   const out = [], sum = summary(points, nets, from, to), netOf = id => nets.find(n => n.id === id);
   const add = async s => { const b = await new Promise(r => s.canvas.toBlob(r, 'image/jpeg', .88)); out.push({ data: new Uint8Array(await b.arrayBuffer()), pw: s.canvas.width, ph: s.canvas.height, land: s.w > s.h }); s.canvas.width = 0; };
 
@@ -56,7 +56,7 @@ export async function buildReport({ title, heading, parts, nets, photos, days, t
     text(ctx, val, x + 22, y + 72, 46, { weight: 700, color, max: cw - 40 }); text(ctx, name, x + 22, y + 114, 22, { color: MUTED, max: cw - 40 });
   });
   y += 215;
-  // Сводка за период должна поместиться на один лист: чем больше строк, тем они ниже
+  // Таблицы сводки за период должны поместиться на один лист: чем больше строк, тем они ниже. Примечания идут следом и могут занять ещё листы
   const half = Math.ceil(totals.length / 2), rows = (many ? parts.length : 0) + half;
   const rh = oneDay ? 66 : Math.max(30, Math.min(66, (s.h - 60 - y - (many ? 104 : 0) - (half ? 64 : 0)) / Math.max(1, rows))), fs = Math.min(28, rh * .66), dy = rh / 3;
   const cols = [R - 440, R - 200, R];
@@ -76,6 +76,19 @@ export async function buildReport({ title, heading, parts, nets, photos, days, t
       if (y > s.h - 60) { await next('', s.h); top(); }
       [totals[i], totals[i + half]].forEach((t, c) => { if (!t) return; const x = M + c * (w + gap); text(ctx, t[0], x, y, fs, { max: w - 80 }); text(ctx, t[1], x + w, y, fs, { weight: 700, align: 'right' }); });
       rule(y + dy); y += rh;
+    }
+  }
+  const notes = oneDay ? [] : days.filter(d => d.note?.trim());
+  if (notes.length) {
+    const top = () => { text(ctx, 'Дата', M, y, 24, { color: MUTED }); text(ctx, 'Примечание', M + 240, y, 24, { color: MUTED }); rule(y + 18); y += 64; };
+    if (half) y += 40;
+    await next('', 200); top();
+    for (const d of notes) {
+      const lines = wrap(ctx, d.note.trim(), 28, R - M - 240);
+      if (y + Math.min(lines.length, 30) * 38 > s.h - 60) { await next('', s.h); top(); }
+      text(ctx, `${ru(d.date)}, ${d.weekday}`, M, y, 28, { weight: 700 });
+      for (const l of lines) { if (y > s.h - 60) { await next('', s.h); top(); } text(ctx, l, M + 240, y, 28); y += 38; }
+      rule(y - 16); y += 28;
     }
   }
   if (oneDay && days.length) {
