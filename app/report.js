@@ -34,7 +34,7 @@ function wrap(ctx, s, size, max) {
 const loadImage = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
 const period = (from, to) => from === to ? ru(from) : `${ru(from)} – ${ru(to)}`;
 
-export async function buildReport({ title, parts, nets, photos, from, to, onStep, open }) {
+export async function buildReport({ title, parts, nets, photos, days, totals, from, to, onStep, open }) {
   const points = parts.flatMap(x => x.points), many = parts.length > 1;
   const out = [], sum = summary(points, nets, from, to), netOf = id => nets.find(n => n.id === id);
   const add = async s => { const b = await new Promise(r => s.canvas.toBlob(r, 'image/jpeg', .88)); out.push({ data: new Uint8Array(await b.arrayBuffer()), pw: s.canvas.width, ph: s.canvas.height, land: s.w > s.h }); s.canvas.width = 0; };
@@ -78,6 +78,19 @@ export async function buildReport({ title, parts, nets, photos, from, to, onStep
       [q.period, q.done, q.total].forEach((v, i) => text(ctx, v, cols[i], y, 28, { align: 'right', weight: i ? 400 : 700 }));
       rule(y + 22); y += 66;
     }
+  }
+  if (days.length) {
+    const top = () => { text(ctx, 'Рабочие дни', M, y, 24, { color: MUTED }); text(ctx, 'Кто работал', M + 330, y, 24, { color: MUTED }); rule(y + 18); y += 64; };
+    y += many ? 40 : 90; await next('', 260); top();
+    for (const d of days) {
+      const lines = wrap(ctx, d.workers.join(', '), 28, R - M - 330);
+      if (y + lines.length * 38 > s.h - 100) { await next('', s.h); top(); }
+      text(ctx, `${ru(d.date)}, ${d.weekday}`, M, y, 28); text(ctx, d.workers.length, M + 290, y, 28, { weight: 700, align: 'right' });
+      for (const l of lines) { text(ctx, l, M + 330, y, 28); y += 38; }
+      rule(y - 16); y += 28;
+    }
+    const lines = wrap(ctx, 'Дней у каждого: ' + totals.map(([n, c]) => `${n} ${c}`).join(', '), 28, R - M);
+    for (const l of lines) { await next('', 100); text(ctx, l, M, y, 28, { weight: 700 }); y += 38; }
   }
   await add(s);
 

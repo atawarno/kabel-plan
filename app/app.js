@@ -3,7 +3,7 @@ import { STATUS, DEFAULT_NETS, PALETTE, summary, iso, today, ru } from './marks.
 import { openPdf, Viewer } from './viewer.js';
 import { buildReport } from './report.js';
 
-const VERSION = 16;   // менять вместе с номером в sw.js
+const VERSION = 18;   // менять вместе с номером в sw.js
 
 const root = document.getElementById('app'), uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 function h(tag, props = {}, ...kids) {
@@ -29,6 +29,7 @@ const save = w => db.put(w).catch(e => { fail('Не удалось сохран�
 
 function dialog(title, body, actions) {
   const d = h('dialog', { 'aria-label': title }, h('h2', {}, title), body, h('div', { className: 'actions' }, actions(() => d.close())));
+  const shut = d.close.bind(d); d.close = () => { shut(); d.remove(); };
   d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal(); return d;
 }
 const ask = (title, text, yes, fn) => dialog(title, h('p', {}, text), close => [btn('Отмена', close), btn(yes, () => { close(); fn(); }, 'danger')]);
@@ -76,8 +77,9 @@ async function exportProject(p) {
   toast('Готовлю файл…');
   try {
     const [file, points, photos, nets] = await Promise.all([db.get('files', p.id), db.ofProject('points', p.id), db.ofProject('photos', p.id), loadNets()]);
+    const days = p.folder ? (await db.all('days')).filter(d => d.folder === p.folder) : [];
     const pdf = (await toDataUrl(new Blob([file.data]))).split(',')[1];
-    download(new Blob([JSON.stringify({ app: 'kabel-plan', v: 1, project: p, nets: nets.filter(n => points.some(q => q.netId === n.id)), points, photos, pdf })], { type: 'application/json' }), `${fileName(p.name)} ${today()}.json`);
+    download(new Blob([JSON.stringify({ app: 'kabel-plan', v: 1, project: p, nets: nets.filter(n => points.some(q => q.netId === n.id)), points, photos, days, pdf })], { type: 'application/json' }), `${fileName(p.name)} ${today()}.json`);
     toast('Файл скачан. Отправьте его на другое устройство и откройте там кнопкой «Открыть файл».');
   } catch (e) { fail('Не удалось подготовить файл.', e); }
 }
@@ -86,7 +88,7 @@ async function importProject(d) {
   const newer = (inc, cur) => { const m = new Map(cur.map(x => [x.id, x])); return inc.filter(x => !m.has(x.id) || x.updatedAt > m.get(x.id).updatedAt); };
   const id = d.project.id, had = await db.get('projects', id), bin = Uint8Array.from(atob(d.pdf), c => c.charCodeAt(0));
   const points = newer(d.points, await db.ofProject('points', id));
-  await save({ projects: newer([d.project], had ? [had] : []), files: had ? [] : [{ id, data: bin.buffer }], points, photos: d.photos, nets: newer(d.nets, await loadNets()) });
+  await save({ projects: newer([d.project], had ? [had] : []), files: had ? [] : [{ id, data: bin.buffer }], points, photos: d.photos, nets: newer(d.nets, await loadNets()), days: newer(d.days || [], await db.all('days')) });
   toast(had ? `План обновлён, изменений: ${points.length}` : 'План добавлен');
   return id;
 }
@@ -115,6 +117,7 @@ async function render() {
   try {
     if (sub === 'report') return route('#/r/p/' + id);
     if (kind === 'r') { const nets = await loadNets(); return await reportScreen(id === 'f' ? decodeURIComponent(sub || '') : '', id === 'p' ? sub : '', nets, current); }
+    if (kind === 'd' && id) return await daysScreen(decodeURIComponent(id), current);
     if (kind === 'f' && id) return await folderScreen(decodeURIComponent(id), current);
     const p = id && await db.get('projects', id);
     const nets = await loadNets(); if (no !== renderNo) return;
@@ -142,10 +145,10 @@ function topBar(folder, plan, tab, action) {
   const path = [crumb('Главная', 'Все проекты', '#/', !folder && !plan), folder ? crumb('Проект', folder, folderUrl(folder), !plan) : null, plan ? crumb('План', plan.name, '#/p/' + plan.id, true) : null].filter(Boolean);
   path[0].classList.add('home-crumb'); path[0].setAttribute('aria-label', 'Главная, все проекты');
   path[0].insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 11.5 12 4.5l8 7M6.5 10v9.5h11V10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>');
-  const [label, href] = plan ? ['Чертёж', '#/p/' + plan.id] : folder ? ['Планы проекта', folderUrl(folder)] : ['Проекты', '#/'];
+  const [label, href] = plan ? ['Чертёж', '#/p/' + plan.id] : folder ? ['Планы', folderUrl(folder)] : ['Проекты', '#/'];
   const link = (t, to, on) => h('a', { href: to, 'aria-current': on ? 'true' : null }, t);
   return h('header', { className: 'top' }, h('div', { className: 'crumbrow' }, h('nav', { className: 'crumbs' + (path.length > 2 ? ' deep' : ''), 'aria-label': 'Где вы находитесь' }, path.flatMap((c, i) => i ? [h('i', { 'aria-hidden': 'true' }, '›'), c] : [c])), action),
-    h('nav', { className: 'tabs', 'aria-label': 'Разделы' }, link(label, href, tab !== 'report'), link(plan ? 'Отчёт по плану' : folder ? 'Отчёт по проекту' : 'Отчёт', reportUrl(folder, plan), tab === 'report')));
+    h('nav', { className: 'tabs', 'aria-label': 'Разделы' }, link(label, href, !tab), folder && !plan ? link('Рабочие дни', '#/d/' + encodeURIComponent(folder), tab === 'days') : '', link(plan ? 'Отчёт по плану' : 'Отчёт', reportUrl(folder, plan), tab === 'report')));
 }
 
 async function planStats(plans) {
@@ -203,13 +206,18 @@ function folderDialog(old, taken, onSave) {
 async function moveFolder(from, to) {
   const now = Date.now(), plans = (await db.all('projects')).filter(p => p.folder === from);
   if (plans.length) await save({ projects: plans.map(p => ({ ...p, folder: to, updatedAt: now })) });
+  if (to) {
+    const days = await db.all('days'), mine = days.filter(d => d.folder === from), at = new Map(days.map(d => [d.id, d]));
+    if (mine.length) await save({ days: [...mine.map(d => ({ ...d, id: dayId(to, d.date), folder: to, workers: [...new Set([...d.workers, ...(at.get(dayId(to, d.date))?.workers || [])])].sort(byName), updatedAt: now })), ...mine.map(d => ({ ...d, workers: [], updatedAt: now }))] });
+  }
   setEmptyFolders([...emptyFolders().filter(n => n !== from), ...(to ? [to] : [])]);
 }
 async function folderMenu(name) {
   const plans = await db.all('projects'), n = plans.filter(p => p.folder === name).length;
+  const daysNote = (await folderDays(name)).length ? ' Рабочие дни скроются. Они вернутся, если снова создать проект с таким же названием.' : '';
   const d = dialog(name, h('div', { className: 'form' },
     btn('Переименовать', () => { d.close(); folderDialog(name, folderNames(plans), async to => { await moveFolder(name, to); location.hash.startsWith('#/f/') ? route(folderUrl(to)) : render(); }); }),
-    btn('Удалить проект', () => { d.close(); ask('Удалить проект?', n ? `Удалится только проект «${name}». Его планы с точками и фото останутся на главном экране.` : `Проект «${name}» пустой, планов в нём нет.`, 'Удалить', async () => { await moveFolder(name, ''); route('#/'); }); }, 'danger-link')),
+    btn('Удалить проект', () => { d.close(); ask('Удалить проект?', n ? `Удалится только проект «${name}». Его планы с точками и фото останутся на главном экране.${daysNote}` : `Планов в проекте «${name}» нет.${daysNote}`, 'Удалить', async () => { await moveFolder(name, ''); route('#/'); }); }, 'danger-link')),
   close => [btn('Закрыть', close)]);
 }
 async function planMenu(p) {
@@ -226,7 +234,7 @@ async function planMenu(p) {
   };
   const d = dialog('План', h('div', { className: 'form' }, h('label', { htmlFor: 'pn' }, 'Название'), name, h('label', { htmlFor: 'pf' }, 'Проект'), pick, fresh,
     btn('Скачать файл для переноса', () => { d.close(); exportProject(p); }),
-    h('p', { className: 'muted' }, 'В файле план, точки и фото. Он же — резервная копия.'),
+    h('p', { className: 'muted' }, 'В файле план, точки, фото и рабочие дни проекта. Он же — резервная копия.'),
     btn('Удалить план', () => { d.close(); ask('Удалить план?', `«${p.name}» удалится с этого устройства вместе с точками и фото. Вернуть его можно будет только из файла для переноса.`, 'Удалить', async () => { if (p.folder) setEmptyFolders([...emptyFolders(), p.folder]); await db.removeProject(p.id); render(); }); }, 'danger-link')),
   close => [btn('Отмена', close), btn('Сохранить', submit, 'primary')]);
 }
@@ -321,6 +329,69 @@ async function planScreen(p, pdf, points, nets) {
   drawPager(); drawTray(); await viewer.setPage(await pdf.getPage(page));
 }
 
+/* ---------- Рабочие дни: кто работал в проекте в какой день ---------- */
+const dayId = (folder, date) => folder + '|' + date;
+const people = n => plural(n, 'человек', 'человека', 'человек');
+const folderDays = async folder => (await db.all('days')).filter(d => d.folder === folder && d.workers.length).sort((a, b) => b.date.localeCompare(a.date));
+const weekday = d => new Date(d + 'T12:00').toLocaleDateString('ru', { weekday: 'short' });
+const byName = (a, b) => a.localeCompare(b, 'ru');
+/** Сколько дней отработал каждый: [['Имя', 3], …] */
+function dayTotals(days) {
+  const m = new Map(); for (const d of days) for (const w of d.workers) m.set(w, (m.get(w) || 0) + 1);
+  return [...m].sort((a, b) => b[1] - a[1] || byName(a[0], b[0]));
+}
+// Список для выбора: сохранённые работники и все, кто встречается в днях, кроме убранных
+async function workerNames() {
+  const saved = await db.all('workers'), off = new Set(saved.filter(w => w.hidden).map(w => w.id));
+  return [...new Set([...saved.map(w => w.id), ...(await db.all('days')).flatMap(d => d.workers)])].filter(n => !off.has(n)).sort(byName);
+}
+async function daysScreen(folder, current) {
+  let date = today(), days = await folderDays(folder), names = await workerNames();
+  if (!current()) return;
+  const body = h('main');
+  root.className = 'home'; root.replaceChildren(topBar(folder, null, 'days'), body);
+  const reload = async () => { days = await folderDays(folder); names = await workerNames(); if (current()) draw(); };
+  const setDay = async workers => { await save({ days: [{ id: dayId(folder, date), folder, date, workers: [...workers].sort(byName), updatedAt: Date.now() }] }); await reload(); };
+  function addWorker() {
+    const name = h('input', { id: 'wn', maxLength: 40, autocomplete: 'off' });
+    const submit = async () => {
+      const t = name.value.trim(); if (!t) return name.focus();
+      const n = names.find(x => x.toLowerCase() === t.toLowerCase()) || t, on = days.find(d => d.date === date)?.workers || [];
+      d.close(); await save({ workers: [{ id: n, hidden: false, updatedAt: Date.now() }] }); await setDay(new Set([...on, n]));
+    };
+    const d = dialog('Новый работник', h('div', { className: 'form' }, h('label', { htmlFor: 'wn' }, 'Имя'), name), close => [btn('Отмена', close), btn('Добавить', submit, 'primary')]);
+    name.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
+  }
+  function editWorkers() {
+    const rows = names.map(n => ({ n, gone: false, input: h('input', { value: n, maxLength: 40, 'aria-label': `Имя: ${n}` }) })), err = h('p', { className: 'bad', role: 'alert' });
+    const submit = async () => {
+      const left = rows.filter(r => !r.gone), next = left.map(r => r.input.value.trim());
+      if (next.some(n => !n) || new Set(next.map(n => n.toLowerCase())).size !== next.length) { err.textContent = 'Имена не должны быть пустыми или повторяться.'; return; }
+      const now = Date.now(), renamed = new Map(left.map((r, i) => [r.n, next[i]]).filter(([a, b]) => a !== b));
+      const all = (await db.all('days')).filter(d => d.workers.some(w => renamed.has(w)));
+      const people = new Map([...rows.filter(r => r.gone || renamed.has(r.n)).map(r => [r.n, true]), ...[...renamed.values()].map(n => [n, false])]);
+      d.close();
+      await save({ workers: [...people].map(([id, hidden]) => ({ id, hidden, updatedAt: now })), days: all.map(x => ({ ...x, workers: [...new Set(x.workers.map(w => renamed.get(w) || w))].sort(byName), updatedAt: now })) });
+      await reload();
+    };
+    const d = dialog('Список работников', h('div', { className: 'form' }, rows.map(r => { const row = h('div', { className: 'wrow' }, r.input, btn('Убрать', () => { r.gone = true; row.remove(); }, 'danger-link')); return row; }),
+      err, h('p', { className: 'muted' }, 'Новое имя появится и в прошлых днях. Убранный работник пропадёт из списка, но в прошлых днях останется.')), close => [btn('Отмена', close), btn('Сохранить', submit, 'primary')]);
+  }
+  function draw() {
+    const day = days.find(d => d.date === date), on = new Set(day?.workers), last = days.find(d => d.date < date), shown = [...new Set([...names, ...on])].sort(byName);
+    body.replaceChildren(...[
+      h('div', { className: 'form' }, h('label', { htmlFor: 'dd' }, 'День'), h('input', { id: 'dd', type: 'date', value: date, max: today(), onchange: e => { if (e.target.value) date = e.target.value; draw(); } })),
+      h('h2', { className: 'sub' }, on.size ? `Работали: ${people(on.size)}` : 'Кто работал?'),
+      h('div', { className: 'crew' }, shown.map(n => h('button', { type: 'button', className: 'chip', 'aria-pressed': String(on.has(n)), onclick: () => { on.has(n) ? on.delete(n) : on.add(n); setDay(on); } }, h('i', { 'aria-hidden': 'true' }, on.has(n) ? '✓' : ''), n)),
+        h('button', { type: 'button', className: 'chip add', onclick: addWorker }, '+ Добавить работника')),
+      h('div', { className: 'crewacts' }, !on.size && last ? btn(`Как ${ru(last.date)}: ${people(last.workers.length)}`, () => setDay(last.workers)) : null, names.length ? btn('Изменить список', editWorkers) : null),
+      days.length ? h('h2', { className: 'sub' }, 'Записанные дни') : h('p', { className: 'muted hint' }, 'Нажмите на имя, чтобы отметить человека. Запись сохраняется сразу.'),
+      days.length ? h('ul', { className: 'cards' }, days.map(d => h('li', { className: 'card' }, h('button', { type: 'button', className: 'day', 'aria-pressed': String(d.date === date), onclick: () => { date = d.date; draw(); scrollTo(0, 0); } }, h('strong', {}, `${ru(d.date)}, ${weekday(d.date)}`), h('span', {}, `${people(d.workers.length)}: ${d.workers.join(', ')}`))))) : null,
+    ].filter(Boolean));
+  }
+  draw();
+}
+
 let range;   // период сохраняется, когда переключают проект или план
 async function reportScreen(folder, planId, nets, current) {
   const plans = (await db.all('projects')).sort((a, b) => a.name.localeCompare(b.name, 'ru', { numeric: true })), names = folderNames(plans), loose = plans.filter(p => !p.folder);
@@ -329,6 +400,7 @@ async function reportScreen(folder, planId, nets, current) {
   if (plan) folder = plan.folder || '';
   const chosen = plan ? [plan] : folder ? plans.filter(p => p.folder === folder) : [];
   const parts = await Promise.all(chosen.map(async p => ({ plan: p, points: (await db.ofProject('points', p.id)).filter(x => !x.deleted && nets.some(n => n.id === x.netId)) })));
+  const allDays = folder && !plan ? await folderDays(folder) : [], daysIn = () => allDays.filter(d => d.date >= range.from && d.date <= range.to).reverse();
   if (!current()) return;
   const points = parts.flatMap(x => x.points), title = plan ? plan.name : folder, now = new Date(), ago = n => iso(new Date(now.getFullYear(), now.getMonth(), now.getDate() - n));
   const presets = [['Сегодня', today()], ['2 дня', ago(1)], ['7 дней', ago(6)], ['30 дней', ago(29)]];
@@ -357,7 +429,9 @@ async function reportScreen(folder, planId, nets, current) {
       h('p', { className: 'hero' }, h('b', {}, String(s.period)), ` ${plural(s.period, 'точка сделана', 'точки сделаны', 'точек сделано').replace(/^\d+ /, '')} за период`),
       s.rows.length ? table('Сеть', s.rows.map(r => [[h('i', { className: 'dot', style: `background:${r.net.color}` }), r.net.name], r])) : h('p', { className: 'muted' }, 'Точек ещё нет.'),
       parts.length > 1 ? table('План', parts.map(x => [x.plan.name, summary(x.points, nets, from, to)])) : '',
-      h('p', { className: 'muted' }, `Сейчас в работе: ${s.work}. Проблем: ${s.problem}.`));
+      h('p', { className: 'muted' }, `Сейчас в работе: ${s.work}. Проблем: ${s.problem}.`),
+      allDays.length ? h('h2', { className: 'sub' }, `Рабочих дней за период: ${daysIn().length}`) : '',
+      daysIn().length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Работник'), h('th', { scope: 'col' }, 'Дней'))), h('tbody', {}, dayTotals(daysIn()).map(([n, c]) => h('tr', {}, h('td', {}, n), h('td', {}, String(c)))))) : '');
     drawActs();
   }
   function drawActs(step) {
@@ -372,7 +446,7 @@ async function reportScreen(folder, planId, nets, current) {
     busy = true; draw(); drawActs('подготовка');
     try {
       const photos = (await Promise.all(chosen.map(p => db.ofProject('photos', p.id)))).flat();
-      const blob = await buildReport({ title: plan && folder ? `${folder}, ${plan.name}` : title, parts, nets, photos, from, to, onStep: s => drawActs(s),
+      const blob = await buildReport({ title: plan && folder ? `${folder}, ${plan.name}` : title, parts, nets, photos, days: daysIn().map(d => ({ ...d, weekday: weekday(d.date) })), totals: dayTotals(daysIn()), from, to, onStep: s => drawActs(s),
         open: async p => openPdf((await db.get('files', p.id)).data) });
       result = new File([blob], `${fileName(title)} ${from === to ? ru(from) : `${ru(from)}-${ru(to)}`}.pdf`, { type: 'application/pdf' });
     } catch (e) { fail('Отчёт не собрался. Попробуйте ещё раз.', e); }
