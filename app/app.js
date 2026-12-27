@@ -4,7 +4,7 @@ import { openPdf, Viewer } from './viewer.js';
 import { buildReport } from './report.js';
 import * as sync from './sync.js';
 
-const VERSION = 25;   // менять вместе с номером в sw.js
+const VERSION = 26;   // менять вместе с номером в sw.js
 
 const root = document.getElementById('app'), uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 function h(tag, props = {}, ...kids) {
@@ -38,6 +38,8 @@ const ask = (title, text, yes, fn) => dialog(title, h('p', {}, text), close => [
 function download(blob, name) { const a = h('a', { href: URL.createObjectURL(blob), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
 const fileName = s => s.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'план';
 const plural = (n, a, b, c) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? a : n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? b : c}`;
+
+const GROUP_STEP = 48;   // расстояние на экране между точками, поставленными за одно нажатие: помещаются и подписи
 
 /* ---------- Сети ---------- */
 // Разовая замена прежних букв (И, Т, В…) на новые, вместе с названиями уже поставленных точек
@@ -259,7 +261,7 @@ async function planMenu(p) {
 }
 
 async function planScreen(p, pdf, points, nets) {
-  let page = Math.min(+sessionStorage.getItem('page' + p.id) || 1, pdf.numPages), placing = false, netId = nets[0].id, sel = null;
+  let page = Math.min(+sessionStorage.getItem('page' + p.id) || 1, pdf.numPages), placing = false, netId = nets[0].id, sel = null, batch = +localStorage.getItem('batch') || 1;
   const live = () => points.filter(x => !x.deleted), netOf = id => nets.find(n => n.id === id);
   const stage = h('div', { className: 'stage', role: 'application', 'aria-label': 'План' }), tray = h('div', { className: 'tray' }), sheet = h('aside', { className: 'sheet', hidden: true }), pager = h('div', { className: 'pager' });
   const store = q => { q.updatedAt = later(q); return save({ points: [q] }); };
@@ -272,9 +274,17 @@ async function planScreen(p, pdf, points, nets) {
     marks: () => live().filter(x => x.page === page && netOf(x.netId)).map(q => ({ p: q, net: netOf(q.netId) })),
     selected: () => sel?.id, placing: () => placing,
     onPlace: (x, y) => {
-      const net = netOf(netId), q = { id: uid(), projectId: p.id, page, x, y, netId, label: nextLabel(net), status: 'plan', statusAt: today(), doneAt: '', comment: '', photos: [], updatedAt: 0 };
-      points.push(q); store(q); closeSheet(); refresh();
-      toast(`${q.label} на плане`, 'Отменить', () => { q.deleted = true; store(q); refresh(); });
+      // Группа встаёт вокруг места нажатия: две точки в ряд, четыре квадратом; у края сдвигается внутрь целиком
+      const net = netOf(netId), cols = Math.min(batch, 2), rows = batch / cols, dx = GROUP_STEP / (viewer.W * viewer.view.s), dy = GROUP_STEP / (viewer.H * viewer.view.s);
+      const start = (v, n, d) => Math.max(0, Math.min(1 - (n - 1) * d, v - (n - 1) * d / 2)), x0 = start(x, cols, dx), y0 = start(y, rows, dy), group = [];
+      for (let i = 0; i < batch; i++) {
+        const q = { id: uid(), projectId: p.id, page, x: Math.min(1, x0 + i % cols * dx), y: Math.min(1, y0 + Math.floor(i / cols) * dy), netId, label: nextLabel(net), status: 'plan', statusAt: today(), doneAt: '', comment: '', photos: [], updatedAt: 0 };
+        points.push(q); group.push(q);
+      }
+      const storeAll = () => { for (const q of group) q.updatedAt = later(q); return save({ points: group }); };
+      storeAll(); closeSheet(); refresh();
+      const names = group.map(q => q.label);
+      toast(`${batch > 2 ? `${names[0]} … ${names.at(-1)}` : names.join(' и ')} на плане`, 'Отменить', () => { for (const q of group) q.deleted = true; storeAll(); refresh(); });
     },
     onPick: q => q ? openSheet(q) : closeSheet(),
     onMoved: (q, from) => {
@@ -315,7 +325,8 @@ async function planScreen(p, pdf, points, nets) {
     const left = tray.querySelector('.chips')?.scrollLeft || 0;
     const chips = h('div', { className: 'chips' }, nets.map(n => h('button', { type: 'button', className: 'chip', 'aria-pressed': String(n.id === netId), style: `--c:${n.color}`, onclick: () => { netId = n.id; drawTray(); } }, h('i', {}, n.code), n.name, h('small', {}, String(pts.filter(x => x.netId === n.id).length)))),
       h('button', { type: 'button', className: 'chip add', onclick: () => netDialog(null, nets, async n => { await save({ nets: [n] }); nets.push(n); netId = n.id; drawTray(); tray.querySelector('.chips').scrollLeft = 1e5; }) }, '+ Своя сеть'));
-    tray.replaceChildren(h('p', {}, 'Выберите сеть и нажимайте на план. Точку можно перетащить.'), chips,
+    const seg = h('div', { className: 'seg batch', role: 'group', 'aria-label': 'Сколько точек ставить за одно нажатие' }, [1, 2, 4].map(n => h('button', { type: 'button', 'aria-pressed': String(n === batch), onclick: () => { batch = n; localStorage.setItem('batch', n); drawTray(); } }, String(n))));
+    tray.replaceChildren(h('p', {}, 'Выберите сеть и нажимайте на план. Точек за одно нажатие:'), seg, chips,
       h('div', { className: 'row' }, btn('Изменить сеть', editNet), btn('Закончить', () => { placing = false; drawTray(); }, 'dark')));
     chips.scrollLeft = left;
   }
