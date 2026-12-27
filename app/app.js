@@ -3,7 +3,7 @@ import { STATUS, DEFAULT_NETS, PALETTE, summary, iso, today, ru } from './marks.
 import { openPdf, Viewer } from './viewer.js';
 import { buildReport } from './report.js';
 
-const VERSION = 18;   // менять вместе с номером в sw.js
+const VERSION = 19;   // менять вместе с номером в sw.js
 
 const root = document.getElementById('app'), uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 function h(tag, props = {}, ...kids) {
@@ -117,7 +117,7 @@ async function render() {
   try {
     if (sub === 'report') return route('#/r/p/' + id);
     if (kind === 'r') { const nets = await loadNets(); return await reportScreen(id === 'f' ? decodeURIComponent(sub || '') : '', id === 'p' ? sub : '', nets, current); }
-    if (kind === 'd' && id) return await daysScreen(decodeURIComponent(id), current);
+    if (kind === 'd' && id) return await daysScreen(decodeURIComponent(id), sub, current);
     if (kind === 'f' && id) return await folderScreen(decodeURIComponent(id), current);
     const p = id && await db.get('projects', id);
     const nets = await loadNets(); if (no !== renderNo) return;
@@ -208,7 +208,7 @@ async function moveFolder(from, to) {
   if (plans.length) await save({ projects: plans.map(p => ({ ...p, folder: to, updatedAt: now })) });
   if (to) {
     const days = await db.all('days'), mine = days.filter(d => d.folder === from), at = new Map(days.map(d => [d.id, d]));
-    if (mine.length) await save({ days: [...mine.map(d => ({ ...d, id: dayId(to, d.date), folder: to, workers: [...new Set([...d.workers, ...(at.get(dayId(to, d.date))?.workers || [])])].sort(byName), updatedAt: now })), ...mine.map(d => ({ ...d, workers: [], updatedAt: now }))] });
+    if (mine.length) await save({ days: [...mine.map(d => ({ ...d, id: dayId(to, d.date), folder: to, workers: [...new Set([...d.workers, ...(at.get(dayId(to, d.date))?.workers || [])])].sort(byName), note: [d.note, at.get(dayId(to, d.date))?.note].filter(Boolean).join('\n'), updatedAt: now })), ...mine.map(d => ({ ...d, workers: [], note: '', updatedAt: now }))] });
   }
   setEmptyFolders([...emptyFolders().filter(n => n !== from), ...(to ? [to] : [])]);
 }
@@ -332,7 +332,7 @@ async function planScreen(p, pdf, points, nets) {
 /* ---------- Рабочие дни: кто работал в проекте в какой день ---------- */
 const dayId = (folder, date) => folder + '|' + date;
 const people = n => plural(n, 'человек', 'человека', 'человек');
-const folderDays = async folder => (await db.all('days')).filter(d => d.folder === folder && d.workers.length).sort((a, b) => b.date.localeCompare(a.date));
+const folderDays = async folder => (await db.all('days')).filter(d => d.folder === folder && (d.workers.length || d.note)).sort((a, b) => b.date.localeCompare(a.date));
 const weekday = d => new Date(d + 'T12:00').toLocaleDateString('ru', { weekday: 'short' });
 const byName = (a, b) => a.localeCompare(b, 'ru');
 /** Сколько дней отработал каждый: [['Имя', 3], …] */
@@ -345,13 +345,21 @@ async function workerNames() {
   const saved = await db.all('workers'), off = new Set(saved.filter(w => w.hidden).map(w => w.id));
   return [...new Set([...saved.map(w => w.id), ...(await db.all('days')).flatMap(d => d.workers)])].filter(n => !off.has(n)).sort(byName);
 }
-async function daysScreen(folder, current) {
-  let date = today(), days = await folderDays(folder), names = await workerNames();
+const dayText = d => [d.workers.length ? `${people(d.workers.length)}: ${d.workers.join(', ')}` : 'Люди не отмечены', d.note && h('span', { className: 'note' }, d.note)].filter(Boolean);
+async function daysScreen(folder, start, current) {
+  let date = start && start <= today() ? start : today(), days = await folderDays(folder), names = await workerNames();
   if (!current()) return;
   const body = h('main');
   root.className = 'home'; root.replaceChildren(topBar(folder, null, 'days'), body);
   const reload = async () => { days = await folderDays(folder); names = await workerNames(); if (current()) draw(); };
-  const setDay = async workers => { await save({ days: [{ id: dayId(folder, date), folder, date, workers: [...workers].sort(byName), updatedAt: Date.now() }] }); await reload(); };
+  // Сначала меняем запись в памяти, потом сохраняем: набранный текст и отметки людей не затирают друг друга
+  const write = patch => {
+    const was = days.find(d => d.date === date), rec = { workers: [], note: '', ...was, id: dayId(folder, date), folder, date, ...patch, updatedAt: Date.now() };
+    days = [...days.filter(d => d !== was), rec].filter(d => d.workers.length || d.note).sort((a, b) => b.date.localeCompare(a.date));
+    return save({ days: [rec] });
+  };
+  const setDay = async workers => { await write({ workers: [...workers].sort(byName) }); await reload(); };
+  const list = h('div');
   function addWorker() {
     const name = h('input', { id: 'wn', maxLength: 40, autocomplete: 'off' });
     const submit = async () => {
@@ -377,16 +385,23 @@ async function daysScreen(folder, current) {
     const d = dialog('Список работников', h('div', { className: 'form' }, rows.map(r => { const row = h('div', { className: 'wrow' }, r.input, btn('Убрать', () => { r.gone = true; row.remove(); }, 'danger-link')); return row; }),
       err, h('p', { className: 'muted' }, 'Новое имя появится и в прошлых днях. Убранный работник пропадёт из списка, но в прошлых днях останется.')), close => [btn('Отмена', close), btn('Сохранить', submit, 'primary')]);
   }
+  function drawList() {
+    list.replaceChildren(...(days.length ? [h('h2', { className: 'sub' }, 'Записанные дни'),
+      h('ul', { className: 'cards' }, days.map(d => h('li', { className: 'card' }, h('button', { type: 'button', className: 'day', 'aria-pressed': String(d.date === date), onclick: () => { date = d.date; draw(); scrollTo(0, 0); } }, h('strong', {}, `${ru(d.date)}, ${weekday(d.date)}`), h('span', {}, dayText(d))))))]
+      : [h('p', { className: 'muted hint' }, 'Нажмите на имя, чтобы отметить человека. Всё сохраняется сразу.')]));
+  }
   function draw() {
-    const day = days.find(d => d.date === date), on = new Set(day?.workers), last = days.find(d => d.date < date), shown = [...new Set([...names, ...on])].sort(byName);
+    drawList();
+    const day = days.find(d => d.date === date), on = new Set(day?.workers), last = days.find(d => d.date < date && d.workers.length), shown = [...new Set([...names, ...on])].sort(byName);
     body.replaceChildren(...[
       h('div', { className: 'form' }, h('label', { htmlFor: 'dd' }, 'День'), h('input', { id: 'dd', type: 'date', value: date, max: today(), onchange: e => { if (e.target.value) date = e.target.value; draw(); } })),
       h('h2', { className: 'sub' }, on.size ? `Работали: ${people(on.size)}` : 'Кто работал?'),
       h('div', { className: 'crew' }, shown.map(n => h('button', { type: 'button', className: 'chip', 'aria-pressed': String(on.has(n)), onclick: () => { on.has(n) ? on.delete(n) : on.add(n); setDay(on); } }, h('i', { 'aria-hidden': 'true' }, on.has(n) ? '✓' : ''), n)),
         h('button', { type: 'button', className: 'chip add', onclick: addWorker }, '+ Добавить работника')),
       h('div', { className: 'crewacts' }, !on.size && last ? btn(`Как ${ru(last.date)}: ${people(last.workers.length)}`, () => setDay(last.workers)) : null, names.length ? btn('Изменить список', editWorkers) : null),
-      days.length ? h('h2', { className: 'sub' }, 'Записанные дни') : h('p', { className: 'muted hint' }, 'Нажмите на имя, чтобы отметить человека. Запись сохраняется сразу.'),
-      days.length ? h('ul', { className: 'cards' }, days.map(d => h('li', { className: 'card' }, h('button', { type: 'button', className: 'day', 'aria-pressed': String(d.date === date), onclick: () => { date = d.date; draw(); scrollTo(0, 0); } }, h('strong', {}, `${ru(d.date)}, ${weekday(d.date)}`), h('span', {}, `${people(d.workers.length)}: ${d.workers.join(', ')}`))))) : null,
+      h('div', { className: 'form daynote' }, h('label', { htmlFor: 'dn' }, 'Примечание: что ещё сделали'),
+        h('textarea', { id: 'dn', rows: 3, maxLength: 1000, value: day?.note || '', placeholder: 'Например: поставили коннекторы, смонтировали Wi-Fi', oninput: e => { write({ note: e.target.value }); drawList(); } }), h('p', { className: 'muted' }, 'Попадёт в отчёт по проекту за этот день.')),
+      list,
     ].filter(Boolean));
   }
   draw();
@@ -406,6 +421,7 @@ async function reportScreen(folder, planId, nets, current) {
   const presets = [['Сегодня', today()], ['2 дня', ago(1)], ['7 дней', ago(6)], ['30 дней', ago(29)]];
   range ||= { from: today(), to: today() };
   let result = null, busy = false;
+  const dayUrl = d => '#/d/' + encodeURIComponent(folder) + '/' + d;
   const head = h('div'), body = h('div'), acts = h('div', { className: 'bottom' });
   const change = (a, b) => { range = a <= b ? { from: a, to: b } : { from: b, to: a }; result = null; draw(); };
   root.className = 'home';
@@ -430,8 +446,11 @@ async function reportScreen(folder, planId, nets, current) {
       s.rows.length ? table('Сеть', s.rows.map(r => [[h('i', { className: 'dot', style: `background:${r.net.color}` }), r.net.name], r])) : h('p', { className: 'muted' }, 'Точек ещё нет.'),
       parts.length > 1 ? table('План', parts.map(x => [x.plan.name, summary(x.points, nets, from, to)])) : '',
       h('p', { className: 'muted' }, `Сейчас в работе: ${s.work}. Проблем: ${s.problem}.`),
-      allDays.length ? h('h2', { className: 'sub' }, `Рабочих дней за период: ${daysIn().length}`) : '',
-      daysIn().length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Работник'), h('th', { scope: 'col' }, 'Дней'))), h('tbody', {}, dayTotals(daysIn()).map(([n, c]) => h('tr', {}, h('td', {}, n), h('td', {}, String(c)))))) : '');
+      folder ? h('h2', { className: 'sub' }, plan ? 'Рабочие дни и примечания' : `Рабочих дней за период: ${daysIn().length}`) : '',
+      folder && plan ? h('p', { className: 'muted' }, 'Они записываются на весь проект, поэтому входят в отчёт «Весь проект».') : '',
+      daysIn().length ? h('ul', { className: 'cards daylist' }, daysIn().map(d => h('li', { className: 'card' }, h('a', { href: dayUrl(d.date) }, h('strong', {}, `${ru(d.date)}, ${weekday(d.date)}`), h('span', {}, dayText(d)))))) : '',
+      folder && !plan ? h('a', { className: 'btn dayadd', href: dayUrl(to < today() ? to : today()) }, 'Отметить людей или добавить примечание') : '',
+      dayTotals(daysIn()).length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Работник'), h('th', { scope: 'col' }, 'Дней'))), h('tbody', {}, dayTotals(daysIn()).map(([n, c]) => h('tr', {}, h('td', {}, n), h('td', {}, String(c)))))) : '');
     drawActs();
   }
   function drawActs(step) {
