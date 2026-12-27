@@ -2,8 +2,10 @@ export const STATUS = {
   plan:    { name: 'Не начато', color: '#6b7785' },
   work:    { name: 'В работе',  color: '#d98200' },
   done:    { name: 'Готово',    color: '#12803c' },
+  conn:    { name: 'С коннектором', color: '#0b4fb3' },   // кабель готов и стоит коннектор: тоже считается готовой
   problem: { name: 'Проблема',  color: '#d11f2f' },
 };
+export const isDone = q => q.status === 'done' || q.status === 'conn';
 export const DEFAULT_NETS = [
   ['net', 'Интернет', 'PC', '#1f5fd6'],
   ['tel', 'Телефон', 'T', '#0b7f86'],
@@ -18,7 +20,7 @@ export const FONT = 'system-ui, "Segoe UI", Roboto, Arial, sans-serif';
 
 /** Одна и та же отметка на экране и в отчёте. Цвет = сеть, значок = статус. */
 export function drawMark(ctx, x, y, r, net, status, { alpha = 1, selected = false } = {}) {
-  const solid = status === 'done';
+  const solid = isDone({ status });
   ctx.save();
   ctx.globalAlpha = alpha;
   if (selected) { ctx.beginPath(); ctx.arc(x, y, r * 1.6, 0, 7); ctx.fillStyle = 'rgba(255,179,0,.55)'; ctx.fill(); }
@@ -37,6 +39,7 @@ export function drawMark(ctx, x, y, r, net, status, { alpha = 1, selected = fals
     ctx.strokeStyle = ctx.fillStyle = '#fff'; ctx.lineWidth = b * .34; ctx.lineCap = ctx.lineJoin = 'round';
     ctx.beginPath();
     if (status === 'done') { ctx.moveTo(bx - b * .48, by + b * .02); ctx.lineTo(bx - b * .1, by + b * .4); ctx.lineTo(bx + b * .5, by - b * .36); ctx.stroke(); }
+    if (status === 'conn') for (const d of [-.3, .22]) { const cx = bx + b * d; ctx.beginPath(); ctx.moveTo(cx - b * .34, by + b * .02); ctx.lineTo(cx - b * .06, by + b * .36); ctx.lineTo(cx + b * .4, by - b * .36); ctx.lineWidth = b * .26; ctx.stroke(); }
     if (status === 'problem') { ctx.moveTo(bx, by - b * .55); ctx.lineTo(bx, by + b * .08); ctx.stroke(); ctx.beginPath(); ctx.arc(bx, by + b * .52, b * .19, 0, 7); ctx.fill(); }
     if (status === 'work') for (const d of [-.5, 0, .5]) { ctx.beginPath(); ctx.arc(bx + b * d, by, b * .18, 0, 7); ctx.fill(); }
   }
@@ -72,8 +75,8 @@ export const inRange = (d, from, to) => !!d && d >= from && d <= to;
 export function summary(points, nets, from, to) {
   const rows = nets.map(net => {
     const p = points.filter(x => x.netId === net.id);
-    return { net, total: p.length, done: p.filter(x => x.status === 'done').length, period: p.filter(x => x.status === 'done' && inRange(x.doneAt, from, to)).length };
+    return { net, total: p.length, done: p.filter(isDone).length, period: p.filter(x => isDone(x) && inRange(x.doneAt, from, to)).length };
   }).filter(r => r.total);
   const count = s => points.filter(p => p.status === s).length;
-  return { rows, total: points.length, done: count('done'), work: count('work'), problem: count('problem'), period: rows.reduce((a, r) => a + r.period, 0) };
+  return { rows, total: points.length, done: points.filter(isDone).length, conn: count('conn'), connPeriod: points.filter(p => p.status === 'conn' && inRange(p.connAt, from, to)).length, work: count('work'), problem: count('problem'), period: rows.reduce((a, r) => a + r.period, 0) };
 }

@@ -48,10 +48,11 @@ export async function buildReport({ title, heading, parts, nets, photos, days, t
   text(ctx, `Период: ${period(from, to)}`, M, y + 102, 28, { color: MUTED });
   if (totals.length) text(ctx, `Работало людей: ${totals.length}`, M, y + 146, 28, { weight: 700 });
   y = totals.length ? 330 : 300;
-  const cards = [['Сделано за период', sum.period, STATUS.done.color], ['Готово всего', `${sum.done} из ${sum.total}`, INK], ['В работе', sum.work, STATUS.work.color], ...(oneDay ? [['Проблемы', sum.problem, STATUS.problem.color]] : [])];
-  const cw = (R - M - 20 * (cards.length - 1)) / cards.length;
+  const cards = [['Сделано за период', sum.period, STATUS.done.color], ['Коннекторов за период', sum.connPeriod, STATUS.conn.color], ['Готово всего', `${sum.done} из ${sum.total}`, INK], ['С коннектором всего', `${sum.conn} из ${sum.total}`, INK], ['В работе', sum.work, STATUS.work.color], ...(oneDay ? [['Проблемы', sum.problem, STATUS.problem.color]] : [])];
+  const cw = (R - M - 40) / 3;
   cards.forEach(([name, val, color], i) => {
-    const x = M + i * (cw + 20);
+    if (i === 3) y += 160;
+    const x = M + i % 3 * (cw + 20);
     ctx.fillStyle = '#f2f4f7'; ctx.beginPath(); ctx.roundRect(x, y, cw, 140, 12); ctx.fill();
     text(ctx, val, x + 22, y + 72, 46, { weight: 700, color, max: cw - 40 }); text(ctx, name, x + 22, y + 114, 22, { color: MUTED, max: cw - 40 });
   });
@@ -59,11 +60,11 @@ export async function buildReport({ title, heading, parts, nets, photos, days, t
   // Таблицы сводки за период должны поместиться на один лист: чем больше строк, тем они ниже. Примечания идут следом и могут занять ещё листы
   const half = Math.ceil(totals.length / 2), rows = (many ? parts.length : 0) + half;
   const rh = oneDay ? 66 : Math.max(30, Math.min(66, (s.h - 60 - y - (many ? 104 : 0) - (half ? 64 : 0)) / Math.max(1, rows))), fs = Math.min(28, rh * .66), dy = rh / 3;
-  const cols = [R - 440, R - 200, R];
-  const head = first => { text(ctx, first, M, y, 24, { color: MUTED }); ['За период', 'Готово всего', 'На плане'].forEach((t, i) => text(ctx, t, cols[i], y, 24, { color: MUTED, align: 'right' })); rule(y + 18); y += 64; };
+  const cols = [R - 550, R - 365, R - 150, R];
+  const head = first => { text(ctx, first, M, y, 24, { color: MUTED }); ['За период', 'Готово всего', 'С коннектором', 'На плане'].forEach((t, i) => text(ctx, t, cols[i], y, 24, { color: MUTED, align: 'right' })); rule(y + 18); y += 64; };
   const rule = yy => { ctx.fillStyle = LINE; ctx.fillRect(M, yy, R - M, 2); };
   const next = async (first, need = oneDay ? 160 : 60) => { if (y > s.h - need) { await add(s); s = sheet(false); ctx = s.ctx; y = 120; if (first) head(first); } };
-  const row = (name, q) => { text(ctx, name, M, y, fs, { max: 620 }); [q.period, q.done, q.total].forEach((v, i) => text(ctx, v, cols[i], y, fs, { align: 'right', weight: i ? 400 : 700 })); rule(y + dy); y += rh; };
+  const row = (name, q) => { text(ctx, name, M, y, fs, { max: 390 }); [q.period, q.done, q.conn, q.total].forEach((v, i) => text(ctx, v, cols[i], y, fs, { align: 'right', weight: i ? 400 : 700 })); rule(y + dy); y += rh; };
   if (many) {
     await next('', oneDay ? 260 : 120); head('План');
     for (const x of parts) { await next('План'); row(x.plan.name, summary(x.points, nets, from, to)); }
