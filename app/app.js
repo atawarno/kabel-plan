@@ -1,10 +1,10 @@
 import * as db from './db.js';
-import { STATUS, isDone, DEFAULT_NETS, PALETTE, summary, iso, today, ru } from './marks.js';
+import { STATUS, PROBLEM, REASONS, isDone, DEFAULT_NETS, PALETTE, summary, iso, today, ru } from './marks.js';
 import { openPdf, Viewer } from './viewer.js';
 import { buildReport } from './report.js';
 import * as sync from './sync.js';
 
-const VERSION = 23;   // менять вместе с номером в sw.js
+const VERSION = 24;   // менять вместе с номером в sw.js
 
 const root = document.getElementById('app'), uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 function h(tag, props = {}, ...kids) {
@@ -172,7 +172,7 @@ function topBar(folder, plan, tab, action) {
 
 async function planStats(plans) {
   const pts = (await Promise.all(plans.map(p => db.ofProject('points', p.id)))).flat().filter(x => !x.deleted);
-  return { total: pts.length, done: pts.filter(isDone).length, bad: pts.filter(x => x.status === 'problem').length };
+  return { total: pts.length, done: pts.filter(isDone).length, bad: pts.filter(x => x.problem).length };
 }
 const card = (name, href, s, extra, menu) => h('li', { className: 'card' },
   h('a', { href }, h('strong', {}, name),
@@ -285,7 +285,7 @@ async function planScreen(p, pdf, points, nets) {
   incoming = got => {
     if (got.projects.some(x => x.id === p.id)) return render();   // план переименован, перенесён или удалён
     for (const n of got.nets) { const cur = netOf(n.id); if (cur) Object.assign(cur, n); else nets.push(n); }
-    for (const q of got.points) if (q.projectId === p.id) {
+    for (const q of got.points.map(db.fixPoint)) if (q.projectId === p.id) {
       const cur = points.find(x => x.id === q.id);
       if (!cur) points.push(q); else if (q.updatedAt > cur.updatedAt) Object.assign(cur, q); else continue;
       if (sel === cur) q.deleted ? closeSheet() : drawSheet();
@@ -301,7 +301,7 @@ async function planScreen(p, pdf, points, nets) {
   function drawTray() {
     const pts = live(), count = s => pts.filter(x => x.status === s).length;
     if (!placing) {
-      tray.replaceChildren(h('p', {}, pts.length ? `Готово ${pts.filter(isDone).length} из ${pts.length}, с коннектором ${count('conn')}, в работе ${count('work')}, проблем ${count('problem')}` : 'Точек пока нет'),
+      tray.replaceChildren(h('p', {}, pts.length ? `Готово ${pts.filter(isDone).length} из ${pts.length}, с коннектором ${count('conn')}, в работе ${count('work')}, проблем ${pts.filter(x => x.problem).length}` : 'Точек пока нет'),
         btn('Поставить точки', () => { placing = true; closeSheet(); drawTray(); }, 'primary'));
       return;
     }
@@ -327,7 +327,15 @@ async function planScreen(p, pdf, points, nets) {
       const was = { status: q.status, statusAt: q.statusAt, doneAt: q.doneAt, connAt: q.connAt || '' };
       apply({ status: s, statusAt: today(), doneAt: isDone({ status: s }) ? q.doneAt || today() : '', connAt: s === 'conn' ? today() : '' });
       toast(`${q.label}: ${STATUS[s].name.toLowerCase()}`, 'Отменить', () => apply(was));
+      if (q.problem && isDone(q)) dialog('Проблема решена?', h('p', {}, `На точке ${q.label} отмечена проблема${q.comment ? `: ${q.comment}` : ''}.`), close => [btn('Оставить', close), btn('Да, решена', () => { close(); setProblem(false); }, 'primary')]);
     };
+    const setProblem = v => {
+      const was = { problem: !!q.problem, problemAt: q.problemAt || '' };
+      apply({ problem: v, problemAt: v ? today() : '' });
+      toast(`${q.label}: ${v ? 'есть проблема' : 'проблема снята'}`, 'Отменить', () => apply(was));
+    };
+    // Готовая причина дописывается в комментарий, повторное нажатие убирает её
+    const reason = r => apply({ comment: q.comment.includes(r) ? q.comment.replace(r, '').replace(/^[\s,]+|[\s,]+$/g, '').replace(/,\s*,/g, ',') : [q.comment.trim(), r].filter(Boolean).join(', ') });
     // Готовую точку нельзя изменить случайным нажатием
     const setStatus = s => isDone(q) && s !== 'conn'
       ? ask(q.status === 'conn' ? 'На точке уже стоит коннектор' : 'Точка уже готова', `${q.label} отмечена ${q.status === 'conn' ? `с коннектором ${ru(q.connAt)}` : `готовой ${ru(q.doneAt)}`}. Поменять статус на «${STATUS[s].name}»? ${s === 'done' ? 'Дата коннектора' : q.status === 'conn' ? 'Даты готовности и коннектора' : 'Дата готовности'} ${s !== 'done' && q.status === 'conn' ? 'сотрутся' : 'сотрётся'}.`, 'Поменять', () => change(s))
@@ -335,11 +343,13 @@ async function planScreen(p, pdf, points, nets) {
     const remove = () => { q.deleted = true; store(q); closeSheet(); refresh(); toast(`${q.label} удалена`, 'Вернуть', () => { q.deleted = false; store(q); refresh(); }); };
     const photos = (await Promise.all(q.photos.map(id => db.get('photos', id)))).filter(Boolean);
     if (sel !== q) return;
-    const showNotes = q.status === 'problem' || q.comment || photos.length;
+    const showNotes = q.problem || q.comment || photos.length;
     const pick = h('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: () => addPhotos(q, [...pick.files]) });
     sheet.replaceChildren(...[
       h('div', { className: 'sheethead' }, h('input', { className: 'title', value: q.label, 'aria-label': 'Название точки', maxLength: 40, oninput: e => { set('label', e.target.value); viewer.redraw(); } }), h('button', { type: 'button', className: 'icon', 'aria-label': 'Закрыть', onclick: closeSheet }, '×')),
       h('div', { className: 'statuses', role: 'group', 'aria-label': 'Статус' }, Object.entries(STATUS).map(([k, s]) => h('button', { type: 'button', 'aria-pressed': String(q.status === k), style: `--c:${s.color}`, onclick: () => { if (q.status !== k) setStatus(k); } }, s.name))),
+      h('div', { className: 'trouble', style: `--c:${PROBLEM}` }, h('button', { type: 'button', className: 'toggle', 'aria-pressed': String(!!q.problem), onclick: () => setProblem(!q.problem) }, 'Есть проблема'),
+        q.problem ? h('div', { className: 'crew', role: 'group', 'aria-label': 'Причина' }, REASONS.map(r => h('button', { type: 'button', className: 'chip', 'aria-pressed': String(q.comment.includes(r)), onclick: () => reason(r) }, r))) : null),
       isDone(q) ? h('div', { className: 'form' }, h('label', { htmlFor: 'da' }, 'Дата готовности'), h('input', { id: 'da', type: 'date', value: q.doneAt, max: today(), onchange: e => { if (e.target.value) set('doneAt', e.target.value); else e.target.value = q.doneAt; } })) : null,
       q.status === 'conn' ? h('div', { className: 'form' }, h('label', { htmlFor: 'ca' }, 'Дата установки коннектора'), h('input', { id: 'ca', type: 'date', value: q.connAt, max: today(), onchange: e => { if (e.target.value) set('connAt', e.target.value); else e.target.value = q.connAt; } })) : null,
       showNotes ? h('div', { className: 'form' }, h('label', { htmlFor: 'cm' }, 'Комментарий'), h('textarea', { id: 'cm', rows: 3, value: q.comment, placeholder: 'Что случилось?', oninput: e => set('comment', e.target.value) }),

@@ -3,8 +3,9 @@ export const STATUS = {
   work:    { name: 'В работе',  color: '#d98200' },
   done:    { name: 'Готово',    color: '#12803c' },
   conn:    { name: 'С коннектором', color: '#0b4fb3' },   // кабель готов и стоит коннектор: тоже считается готовой
-  problem: { name: 'Проблема',  color: '#d11f2f' },
 };
+// Проблема — не состояние, а отметка поверх любого: видно и докуда дошли, и что мешает
+export const PROBLEM = '#d11f2f', REASONS = ['Нет таштита', 'Нет прохода', 'Не хватает кабеля'];
 export const isDone = q => q.status === 'done' || q.status === 'conn';
 export const DEFAULT_NETS = [
   ['net', 'Интернет', 'PC', '#1f5fd6'],
@@ -19,7 +20,7 @@ export const PALETTE = ['#1f5fd6', '#0b7f86', '#7a36c9', '#c2520a', '#4a5a22', '
 export const FONT = 'system-ui, "Segoe UI", Roboto, Arial, sans-serif';
 
 /** Одна и та же отметка на экране и в отчёте. Цвет = сеть, значок = статус. */
-export function drawMark(ctx, x, y, r, net, status, { alpha = 1, selected = false } = {}) {
+export function drawMark(ctx, x, y, r, net, status, { alpha = 1, selected = false, problem = false } = {}) {
   const solid = isDone({ status });
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -32,16 +33,23 @@ export function drawMark(ctx, x, y, r, net, status, { alpha = 1, selected = fals
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.direction = 'ltr';
   ctx.font = `700 ${r * ([1.1, 1.1, .85, .66][net.code.length] || .66)}px ${FONT}`;
   ctx.fillText(net.code, x, y + r * .06);
+  const off = r * (problem ? 1.02 : .82), by = y - off, b = r * .56;   // два значка раздвигаем, чтобы не закрывали буквы
   if (status !== 'plan') {
-    const bx = x + r * .82, by = y - r * .82, b = r * .56;
+    const bx = x + off;
     ctx.beginPath(); ctx.arc(bx, by, b * 1.2, 0, 7); ctx.fillStyle = '#fff'; ctx.fill();
     ctx.beginPath(); ctx.arc(bx, by, b, 0, 7); ctx.fillStyle = STATUS[status].color; ctx.fill();
     ctx.strokeStyle = ctx.fillStyle = '#fff'; ctx.lineWidth = b * .34; ctx.lineCap = ctx.lineJoin = 'round';
     ctx.beginPath();
     if (status === 'done') { ctx.moveTo(bx - b * .48, by + b * .02); ctx.lineTo(bx - b * .1, by + b * .4); ctx.lineTo(bx + b * .5, by - b * .36); ctx.stroke(); }
     if (status === 'conn') for (const d of [-.3, .22]) { const cx = bx + b * d; ctx.beginPath(); ctx.moveTo(cx - b * .34, by + b * .02); ctx.lineTo(cx - b * .06, by + b * .36); ctx.lineTo(cx + b * .4, by - b * .36); ctx.lineWidth = b * .26; ctx.stroke(); }
-    if (status === 'problem') { ctx.moveTo(bx, by - b * .55); ctx.lineTo(bx, by + b * .08); ctx.stroke(); ctx.beginPath(); ctx.arc(bx, by + b * .52, b * .19, 0, 7); ctx.fill(); }
     if (status === 'work') for (const d of [-.5, 0, .5]) { ctx.beginPath(); ctx.arc(bx + b * d, by, b * .18, 0, 7); ctx.fill(); }
+  }
+  if (problem) {
+    const bx = x - off;
+    ctx.beginPath(); ctx.arc(bx, by, b * 1.2, 0, 7); ctx.fillStyle = '#fff'; ctx.fill();
+    ctx.beginPath(); ctx.arc(bx, by, b, 0, 7); ctx.fillStyle = PROBLEM; ctx.fill();
+    ctx.strokeStyle = ctx.fillStyle = '#fff'; ctx.lineWidth = b * .34; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(bx, by - b * .55); ctx.lineTo(bx, by + b * .08); ctx.stroke(); ctx.beginPath(); ctx.arc(bx, by + b * .52, b * .19, 0, 7); ctx.fill();
   }
   ctx.restore();
 }
@@ -78,5 +86,5 @@ export function summary(points, nets, from, to) {
     return { net, total: p.length, done: p.filter(isDone).length, period: p.filter(x => isDone(x) && inRange(x.doneAt, from, to)).length };
   }).filter(r => r.total);
   const count = s => points.filter(p => p.status === s).length;
-  return { rows, total: points.length, done: points.filter(isDone).length, conn: count('conn'), connPeriod: points.filter(p => p.status === 'conn' && inRange(p.connAt, from, to)).length, work: count('work'), problem: count('problem'), period: rows.reduce((a, r) => a + r.period, 0) };
+  return { rows, total: points.length, done: points.filter(isDone).length, conn: count('conn'), connPeriod: points.filter(p => p.status === 'conn' && inRange(p.connAt, from, to)).length, work: count('work'), problem: points.filter(p => p.problem).length, period: rows.reduce((a, r) => a + r.period, 0) };
 }

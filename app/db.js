@@ -18,7 +18,9 @@ const wrap = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.
 
 export const get = async (s, id) => wrap((await open).transaction(s).objectStore(s).get(id));
 export const all = async s => wrap((await open).transaction(s).objectStore(s).getAll());
-export const ofProject = async (s, pid) => wrap((await open).transaction(s).objectStore(s).index('p').getAll(pid));
+// До версии 24 проблема была состоянием, и докуда дошла работа, не записывалось: считаем такую точку начатой
+export const fixPoint = q => q.status === 'problem' ? { ...q, status: 'work', problem: true, problemAt: q.statusAt } : q;
+export const ofProject = async (s, pid) => { const l = await wrap((await open).transaction(s).objectStore(s).index('p').getAll(pid)); return s === 'points' ? l.map(fixPoint) : l; };
 
 export const keys = async s => wrap((await open).transaction(s).objectStore(s).getAllKeys());
 

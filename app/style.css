@@ -140,4 +140,7 @@ tbody tr:last-child td { border:0; }
 .daynote + div { margin-top:22px; }
 .syncbox { display:grid; gap:8px; margin-top:8px; }
 .syncbox:empty { display:none; }
-.statuses button:last-child { grid-column:1 / -1; }
+.trouble { display:grid; gap:10px; }
+.toggle { min-height:52px; border:2px solid var(--line); border-radius:10px; background:#fff; font-weight:650; color:var(--c); }
+.toggle[aria-pressed=true] { background:var(--c); border-color:var(--c); color:#fff; }
+.trouble .chip { --c:#d11f2f; min-height:44px; padding:4px 14px; font-size:16px; }

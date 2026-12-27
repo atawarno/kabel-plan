@@ -102,7 +102,7 @@ export class Viewer {
     const seen = list.map(({ p, net }) => { const [x, y] = this.screen(p); return { x, y, p, net, text: p.label, color: net.color, always: p.id === sel }; })
       .filter(i => i.x > -80 && i.y > -80 && i.x < this.vw + 80 && i.y < this.vh + 80).sort((a, b) => b.always - a.always);
     drawLabels(ctx, seen, MARK_R);
-    for (const i of seen.reverse()) drawMark(ctx, i.x, i.y, MARK_R, i.net, i.p.status, { selected: i.always });
+    for (const i of seen.reverse()) drawMark(ctx, i.x, i.y, MARK_R, i.net, i.p.status, { selected: i.always, problem: i.p.problem });
   }
   reveal(p) {   // не прятать выбранную точку под карточкой
     const [x, y] = this.screen(p), max = this.vh - 30;
