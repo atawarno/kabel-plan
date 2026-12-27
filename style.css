@@ -58,6 +58,8 @@ button { cursor:pointer; }
 .pager { display:flex; align-items:center; background:#fff; border:1px solid #b9c3cd; border-radius:10px; font-weight:600; }
 .tray { background:#fff; padding:10px 12px calc(10px + env(safe-area-inset-bottom)); display:flex; flex-wrap:wrap; align-items:center; gap:10px; border-top:1px solid var(--line); }
 .tray p { flex:1; min-width:150px; font-size:15px; color:var(--muted); }
+.tray .batch { flex:none; grid-template-columns:repeat(3,1fr); margin:0; }
+.tray .batch button { min-width:48px; min-height:44px; }
 .tray .row { display:flex; gap:10px; margin-left:auto; }
 .chips { order:3; width:100%; display:flex; gap:8px; overflow-x:auto; padding:3px; }
 .chip { flex:none; display:flex; align-items:center; gap:8px; min-height:44px; padding:4px 12px 4px 6px; border:2px solid var(--line); border-radius:22px; background:#fff; font-weight:600; }
