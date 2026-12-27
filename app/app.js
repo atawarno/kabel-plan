@@ -2,8 +2,9 @@ import * as db from './db.js';
 import { STATUS, DEFAULT_NETS, PALETTE, summary, iso, today, ru } from './marks.js';
 import { openPdf, Viewer } from './viewer.js';
 import { buildReport } from './report.js';
+import * as sync from './sync.js';
 
-const VERSION = 21;   // менять вместе с номером в sw.js
+const VERSION = 22;   // менять вместе с номером в sw.js
 
 const root = document.getElementById('app'), uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 function h(tag, props = {}, ...kids) {
@@ -17,6 +18,7 @@ function h(tag, props = {}, ...kids) {
   e.append(...kids.flat().filter(x => x != null && x !== false));
   return e;
 }
+const later = x => Math.max(Date.now(), (x?.updatedAt || 0) + 1);   // часы на устройствах расходятся: правка всегда новее того, что правили
 const btn = (label, onclick, cls = '') => h('button', { type: 'button', className: 'btn ' + cls, onclick }, label);
 let toastTimer;
 function toast(msg, action, fn) {
@@ -106,12 +108,12 @@ async function openFile(f, folder) {
 }
 
 /* ---------- Экраны ---------- */
-let leave = () => {};
+let leave = () => {}, incoming = null;   // incoming: как открытый экран принимает изменения с другого устройства
 const route = to => { if (location.hash === to) render(); else location.hash = to; };
 let renderNo = 0;
 async function render() {
   sessionStorage.setItem('screen', location.hash);
-  const no = ++renderNo; leave(); leave = () => {};
+  const no = ++renderNo; leave(); leave = () => {}; incoming = null;
   document.querySelectorAll('dialog').forEach(d => d.close());
   const [, kind, id, sub] = location.hash.split('/'), current = () => no === renderNo;
   try {
@@ -130,6 +132,23 @@ async function render() {
   } catch (e) { fail('Не удалось открыть. Перезагрузите страницу.', e); }
 }
 addEventListener('hashchange', render);
+/* ---------- Синхронизация ---------- */
+const syncBox = h('div', { className: 'syncbox' });
+function drawSync() {
+  if (!sync.available) return;
+  const at = sync.state.at(), time = at && new Date(at).toLocaleString('ru', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+  syncBox.replaceChildren(...(sync.connected() ? [
+    h('p', { className: sync.state.error ? 'bad' : 'muted', role: 'status' }, sync.state.busy ? 'Синхронизирую…' : sync.state.error || (time ? `Dropbox: синхронизировано ${time}` : 'Dropbox подключён')),
+    sync.state.error.includes('заново') ? btn('Войти в Dropbox', sync.connect, 'primary') : btn('Синхронизировать сейчас', sync.sync),
+    btn('Отключить Dropbox', () => ask('Отключить Dropbox?', 'Данные останутся и здесь, и в Dropbox, но изменения перестанут переходить на другое устройство.', 'Отключить', () => { sync.disconnect(); drawSync(); }), 'link')]
+  : [btn('Подключить Dropbox', sync.connect), h('p', { className: 'muted' }, 'Чтобы планы и отметки сами переходили между компьютером и телефоном.')]));
+}
+sync.on('state', drawSync);
+// Экран плана и дней обновляют себя сами, остальные просто рисуем заново, если человек сейчас ничего не вводит
+sync.on('data', got => {
+  if (incoming) return incoming(got);
+  if (!document.querySelector('dialog') && !document.activeElement?.matches('input, textarea, select')) render();
+});
 
 /* Проект — это имя в поле folder у плана. Пустые проекты помним отдельно, пока в них нет планов. */
 const emptyFolders = () => JSON.parse(localStorage.getItem('folders') || '[]');
@@ -181,7 +200,7 @@ async function home(current) {
     loose.length ? h('p', { className: 'muted hint' }, 'Чтобы убрать план в проект, нажмите «⋯» рядом с ним.') : null,
     !names.length && !loose.length ? h('div', { className: 'empty' }, h('h2', {}, 'Создайте первый проект'), h('p', {}, 'Например, назовите его по объекту. Внутрь добавьте планы в PDF, расставьте на них точки и отмечайте, что сделано.')) : null,
     h('div', { className: 'bottom' }, btn('Новый проект', () => folderDialog('', names, n => { setEmptyFolders([...emptyFolders(), n]); route(folderUrl(n)); }), 'primary big'),
-      btn('Открыть файл', () => input.click(), 'big'), h('p', { className: 'muted' }, 'Файл, перенесённый с другого устройства, или отдельный PDF'), h('p', { className: 'muted', id: 'ver' }, 'Версия ' + VERSION), input)].filter(Boolean)));
+      btn('Открыть файл', () => input.click(), 'big'), h('p', { className: 'muted' }, 'Файл, перенесённый с другого устройства, или отдельный PDF'), syncBox, h('p', { className: 'muted', id: 'ver' }, 'Версия ' + VERSION), input)].filter(Boolean)));
 }
 async function folderScreen(name, current) {
   const plans = (await db.all('projects')).filter(p => p.folder === name).sort((a, b) => a.name.localeCompare(b.name, 'ru', { numeric: true })), cards = await planCards(plans);
@@ -235,7 +254,7 @@ async function planMenu(p) {
   const d = dialog('План', h('div', { className: 'form' }, h('label', { htmlFor: 'pn' }, 'Название'), name, h('label', { htmlFor: 'pf' }, 'Проект'), pick, fresh,
     btn('Скачать файл для переноса', () => { d.close(); exportProject(p); }),
     h('p', { className: 'muted' }, 'В файле план, точки, фото и рабочие дни проекта. Он же — резервная копия.'),
-    btn('Удалить план', () => { d.close(); ask('Удалить план?', `«${p.name}» удалится с этого устройства вместе с точками и фото. Вернуть его можно будет только из файла для переноса.`, 'Удалить', async () => { if (p.folder) setEmptyFolders([...emptyFolders(), p.folder]); await db.removeProject(p.id); render(); }); }, 'danger-link')),
+    btn('Удалить план', () => { d.close(); ask('Удалить план?', `«${p.name}» удалится ${sync.connected() ? 'на всех ваших устройствах' : 'с этого устройства'} вместе с точками и фото. Вернуть его можно будет только из файла для переноса.`, 'Удалить', async () => { if (p.folder) setEmptyFolders([...emptyFolders(), p.folder]); await db.removeProject(p.id); render(); }); }, 'danger-link')),
   close => [btn('Отмена', close), btn('Сохранить', submit, 'primary')]);
 }
 
@@ -243,7 +262,7 @@ async function planScreen(p, pdf, points, nets) {
   let page = Math.min(+sessionStorage.getItem('page' + p.id) || 1, pdf.numPages), placing = false, netId = nets[0].id, sel = null;
   const live = () => points.filter(x => !x.deleted), netOf = id => nets.find(n => n.id === id);
   const stage = h('div', { className: 'stage', role: 'application', 'aria-label': 'План' }), tray = h('div', { className: 'tray' }), sheet = h('aside', { className: 'sheet', hidden: true }), pager = h('div', { className: 'pager' });
-  const store = q => { q.updatedAt = Date.now(); return save({ points: [q] }); };
+  const store = q => { q.updatedAt = later(q); return save({ points: [q] }); };
   root.className = 'plan';
   root.replaceChildren(
     topBar(p.folder, p),
@@ -263,6 +282,16 @@ async function planScreen(p, pdf, points, nets) {
   const old = leave; leave = () => { viewer.destroy(); old(); };
   const nextLabel = net => { const pre = net.code + '-'; return pre + (Math.max(0, ...live().filter(x => x.netId === net.id && x.label.startsWith(pre)).map(x => +x.label.slice(pre.length) || 0)) + 1); };
   const refresh = () => { viewer.redraw(); drawTray(); };
+  incoming = got => {
+    if (got.projects.some(x => x.id === p.id)) return render();   // план переименован, перенесён или удалён
+    for (const n of got.nets) { const cur = netOf(n.id); if (cur) Object.assign(cur, n); else nets.push(n); }
+    for (const q of got.points) if (q.projectId === p.id) {
+      const cur = points.find(x => x.id === q.id);
+      if (!cur) points.push(q); else if (q.updatedAt > cur.updatedAt) Object.assign(cur, q); else continue;
+      if (sel === cur) q.deleted ? closeSheet() : drawSheet();
+    }
+    refresh();
+  };
 
   function drawPager() {
     pager.hidden = pdf.numPages < 2;
@@ -322,7 +351,7 @@ async function planScreen(p, pdf, points, nets) {
       const bmp = await createImageBitmap(f), k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height)), c = h('canvas', { width: Math.round(bmp.width * k), height: Math.round(bmp.height * k) });
       c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
       const ph = { id: uid(), projectId: p.id, data: c.toDataURL('image/jpeg', .8) };
-      q.photos = [...q.photos, ph.id]; q.updatedAt = Date.now(); await save({ photos: [ph], points: [q] });
+      q.photos = [...q.photos, ph.id]; q.updatedAt = later(q); await save({ photos: [ph], points: [q] });
     } catch (e) { fail('Это фото не добавилось. Попробуйте другое.', e); }
     if (sel === q) drawSheet();
   }
@@ -354,7 +383,7 @@ async function daysScreen(folder, start, current) {
   const reload = async () => { days = await folderDays(folder); names = await workerNames(); if (current()) draw(); };
   // Сначала меняем запись в памяти, потом сохраняем: набранный текст и отметки людей не затирают друг друга
   const write = patch => {
-    const was = days.find(d => d.date === date), rec = { workers: [], note: '', ...was, id: dayId(folder, date), folder, date, ...patch, updatedAt: Date.now() };
+    const was = days.find(d => d.date === date), rec = { workers: [], note: '', ...was, id: dayId(folder, date), folder, date, ...patch, updatedAt: later(was) };
     days = [...days.filter(d => d !== was), rec].filter(d => d.workers.length || d.note).sort((a, b) => b.date.localeCompare(a.date));
     return save({ days: [rec] });
   };
@@ -405,6 +434,12 @@ async function daysScreen(folder, start, current) {
     ].filter(Boolean));
   }
   draw();
+  incoming = async got => {   // набираемый текст не трогаем: перерисуем, когда человек выйдет из поля
+    if (!got.days.length && !got.workers.length) return;
+    const el = document.activeElement;
+    if (el?.id !== 'dn') return reload();
+    days = await folderDays(folder); names = await workerNames(); el.addEventListener('blur', () => { if (current()) draw(); }, { once: true });
+  };
 }
 
 let range;   // период сохраняется, когда переключают проект или план
@@ -487,7 +522,10 @@ if ('serviceWorker' in navigator) {
 }
 // Новую версию открывает sw.js: он сам перезагружает страницу с адресом ?v=…
 // и возвращаемся на тот экран, который был открыт
-if (location.search) history.replaceState(null, '', location.pathname + (sessionStorage.getItem('screen') || location.hash));
+const query = location.search;
+if (query) history.replaceState(null, '', location.pathname + (sessionStorage.getItem('screen') || location.hash));
 const seenVersion = localStorage.getItem('version'); localStorage.setItem('version', VERSION);
 if (seenVersion && +seenVersion !== VERSION) toast('Приложение обновлено, версия ' + VERSION);
 render();
+drawSync();
+sync.finishLogin(query).then(ok => { if (ok) toast('Dropbox подключён'); }, e => fail('Не получилось войти в Dropbox. Попробуйте ещё раз.', e)).finally(() => { drawSync(); sync.start(); });
